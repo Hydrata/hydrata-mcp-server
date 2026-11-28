@@ -1765,6 +1765,68 @@ async def test_promote_get_delineation_reads_the_same_mark(_server):
     assert "geonode:pcat_42_9" in data["say_to_user"]
 
 
+def _members(making=()):
+    kinds = [
+        ("line", "Line", "vector", True),
+        ("catchments", "Catchment shading", "vector", True),
+        ("catchment_boundaries", "Catchment boundaries", "vector", True),
+        ("accumulation", "Flow accumulation", "raster", False),
+    ]
+    return [
+        {
+            "kind": k,
+            "title": t,
+            "type": ty,
+            "dataset": 600 + i,
+            "alternate": f"geonode:pcat_42_9_ab12cd_{k}",
+            "status": "making" if k in making else "ready",
+            "visible": v,
+            "download_url": f"/geoserver/ows?service={'WCS' if ty == 'raster' else 'WFS'}&x={k}",
+            "error": None,
+        }
+        for i, (k, t, ty, v) in enumerate(kinds)
+    ]
+
+
+@respx.mock
+async def test_get_delineation_lists_the_adopted_groups_layers_with_download_links(_server):
+    # TASK-4746 (epic 4674 W6.5): an adopted entry is a group; an agent sees the same layers the Inputs menu shows
+    _mock_project()
+    doc = _confirmed_doc(promoted_layer=_promoted(members=_members(making=("accumulation",)), making=True))
+    respx.get(ONE).mock(return_value=httpx.Response(200, json=doc))
+    data = _tool_json(
+        await _call_as_caller(_server, "get_delineation", {"project_id": 42, "delineation_id": 9, "timeout_seconds": 0})
+    )
+    members = data["adopted_layer"]["members"]
+    assert [m["kind"] for m in members] == ["line", "catchments", "catchment_boundaries", "accumulation"]
+    assert members[3]["status"] == "making" and members[3]["visible_by_default"] is False
+    assert members[1]["download_url"].startswith("http") and members[1]["download_url"].endswith(
+        "service=WFS&x=catchments"
+    )
+    assert "4 layers (1 being made)." in data["say_to_user"]
+
+
+@respx.mock
+async def test_adopt_catchments_says_the_group_and_that_the_rasters_are_being_made(_server):
+    _mock_project()
+    respx.post(PROMOTE).mock(
+        return_value=httpx.Response(
+            201,
+            json={
+                "promoted_layer": _promoted(members=_members(making=("accumulation",)), making=True),
+                "replaced": False,
+                "method": "Adopted",
+                "vertices_before": 900,
+                "vertices_after": 400,
+            },
+        )
+    )
+    data = _tool_json(await _call_as_caller(_server, "adopt_catchments", {"project_id": 42, "delineation_id": 9}))
+    assert len(data["adopted_layer"]["members"]) == 4
+    assert "4 layers (1 being made)." in data["say_to_user"] and "join the map when ready" in data["say_to_user"]
+    assert "group of layers" in data["rule"]
+
+
 @respx.mock
 async def test_promote_get_delineation_of_a_line_never_promoted_says_nothing_of_it(_server):
     _mock_project()

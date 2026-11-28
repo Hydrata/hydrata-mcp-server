@@ -35,6 +35,7 @@ from ._helpers import (
     _hand_back,
     _poll_until,
     _token_cap_spent,
+    _ui_origin,
 )
 from .client import HydrataAPIError
 from .terrain import _lon_lat_pairs
@@ -358,15 +359,50 @@ def _adopt_words(value):
     return ADOPT_WORDS.get(value, value) if isinstance(value, str) else value
 
 
+def _member_doc(member) -> dict | None:
+    """One layer of an adopted group (TASK-4746): what it is, whether it is ready, and where its data downloads."""
+    if not isinstance(member, dict):
+        return None
+    url = member.get("download_url")
+    if isinstance(url, str) and url.startswith("/"):
+        url = f"{_ui_origin()}{url}"
+    return {
+        "kind": member.get("kind"),
+        "title": member.get("title"),
+        "type": member.get("type"),
+        "dataset": member.get("dataset"),
+        "alternate": member.get("alternate"),
+        "status": member.get("status"),
+        "visible_by_default": member.get("visible"),
+        "download_url": url,
+        "error": member.get("error"),
+    }
+
+
 def _adopted_doc(layer) -> dict | None:
-    """The API's adopted layer, with the names a person typed wrapped as data."""
+    """The API's adopted layer, with the names a person typed wrapped as data. TASK-4746 (epic 4674 W6.5): an adopted
+    entry is a group of layers; ``members`` lists them, top of the map's group first (``status`` 'ready', 'making' while
+    the worker makes the streams and the analysis rasters, 'failed' with its ``error``)."""
     if not isinstance(layer, dict):
         return None
     out = _adopt_words(layer)
     for key in ("title", "line_name", "made_by"):
         if out.get(key) is not None:
             out[key] = _data(str(out[key]))
+    if isinstance(layer.get("members"), list):
+        out["members"] = [m for m in (_member_doc(x) for x in layer["members"]) if m]
     return out
+
+
+def _members_words(layer) -> str:
+    """'14 layers (7 being made).': how many layers the group holds, and how many are still being made or failed."""
+    members = layer.get("members") if isinstance(layer, dict) else None
+    if not isinstance(members, list) or len(members) < 2:
+        return ""
+    making = sum(1 for m in members if isinstance(m, dict) and m.get("status") == "making")
+    failed = sum(1 for m in members if isinstance(m, dict) and m.get("status") == "failed")
+    extra = ([f"{making} being made"] if making else []) + ([f"{failed} failed"] if failed else [])
+    return f" {len(members)} layers" + (f" ({', '.join(extra)})." if extra else ".")
 
 
 def _adopted_words(layer) -> str | None:
@@ -376,6 +412,7 @@ def _adopted_words(layer) -> str | None:
         return None
     who = "an agent" if layer.get("made_by_agent") else layer.get("made_by")
     text = f"Adopted as layer {layer.get('title')} ({layer.get('alternate')}) by {who} on {layer.get('made_at')}."
+    text += _members_words(layer)
     if layer.get("layer_exists") is False:
         text += " Layer deleted since; adopt_catchments remakes it."
     fixes = layer.get("fix_sentences") or []
@@ -1175,8 +1212,11 @@ async def use_catchments_as_boundary(
 # ---------------------------------------------------------------------------
 ADOPT_RULE = (
     "An adopted layer is a snapshot of a CONFIRMED line's catchments (name, chainage, area, where each drains) and the "
-    "line itself, drawn as the Catchments panel drew them. It does not follow later changes; adopting again replaces "
-    "its contents. Only a person confirms a line. A layer an agent adopts is unreviewed until a person accepts it on the map."
+    "line itself, drawn as the Catchments panel drew them. It is a group of layers (`members`): catchment shading and "
+    "boundaries apart, the line, sub-catchment shading and boundaries, reaches, nodes, the streams from 1 ha and six "
+    "drainage-analysis rasters clipped to the catchments (hidden on the map at first); the streams and rasters are made "
+    "on a worker a few minutes after adopting. It does not follow later changes; adopting again replaces every layer. "
+    "Only a person confirms a line. A layer an agent adopts is unreviewed until a person accepts it on the map."
 )
 
 
@@ -1261,6 +1301,12 @@ async def adopt_catchments(
         f"catchments of delineation {delineation_id}. It is on the map in "
         f"{layer.get('map_group') or 'Adopted catchments'}. It is a snapshot: it does not follow later changes."
     )
+    # TASK-4746: the group's layers, and what the worker is still making
+    say += _members_words(layer)
+    if layer.get("making"):
+        say += (
+            " The streams and analysis rasters join the map when ready (a few minutes); read get_delineation for them."
+        )
     carried = layer.get("sub_catchments") if isinstance(layer.get("sub_catchments"), dict) else None
     if carried:
         say += (
