@@ -1492,7 +1492,7 @@ async def test_create_sub_catchments_estimate_only_answers_what_create_makes_and
         "catchment_count": 38,
         "over_count": 4,
         "about_count": 62,
-        "sentence": "4 of 38 catchments divided · about 62 sub-catchments",
+        "sentence": "4 of 38 catchments divided · at least 62 sub-catchments",
         "over": [{"catchment_id": 501, "name": "Rail Ch 1200", "chainage_m": 1200.0, "area_ha": 92_495.0, "about": 21}],
     }
     post = respx.post(LIST).mock(return_value=httpx.Response(200, json={"preview": preview}))
@@ -1510,7 +1510,7 @@ async def test_create_sub_catchments_estimate_only_answers_what_create_makes_and
     }
     assert data["outcome"] == "preview" and data["preview"]["over"] == preview["over"]
     assert data["say_to_user"] == (
-        "At a maximum of 4,600 ha: 4 of 38 catchments divided · about 62 sub-catchments. The suggested maximum is "
+        "At a maximum of 4,600 ha: 4 of 38 catchments divided · at least 62 sub-catchments. The suggested maximum is "
         "4,600 ha. Nothing was stored; ask the person for the maximum before dividing."
     )
     assert not _words(json.dumps(data))
@@ -1526,7 +1526,7 @@ async def test_create_sub_catchments_estimate_only_under_the_minimum_relays_the_
         "catchment_count": 1,
         "over_count": 1,
         "about_count": 15,
-        "sentence": "1 of 1 catchment divided · about 15 sub-catchments",
+        "sentence": "1 of 1 catchment divided · at least 15 sub-catchments",
         "over": [],
         "refusal": "The maximum area must be at least the Minimum catchment area (1 ha).",
     }
