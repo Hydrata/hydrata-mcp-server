@@ -41,7 +41,8 @@ OPEN_ITEMS_RULE = (
 WARNING_SUBJECTS = (
     "delineation",
     "sub_catchments",
-)  # what the API dismisses: a warning on a line, or on sub-catchments
+    "design_criteria",
+)  # what the API dismisses: a warning on a line, on sub-catchments, or on the project's design criteria (subject_id = the project)
 FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -138,12 +139,18 @@ NOT_A_WARNING = (
 async def dismiss_warning(
     project_id: Annotated[int, "The project ID"],
     subject_type: Annotated[
-        str, "The warning's `subject_type` from list_open_items: 'delineation' (a line) or 'sub_catchments'"
+        str,
+        "The warning's `subject_type` from list_open_items or get_design_criteria: 'delineation' (a line), "
+        "'sub_catchments' or 'design_criteria'",
     ],
     subject_id: Annotated[
-        int, "The warning's `subject_id` from list_open_items (the line, or the set of sub-catchments)"
+        int,
+        "The warning's `subject_id` from list_open_items or get_design_criteria (the line, the set of sub-catchments, "
+        "or the project for design criteria)",
     ],
-    fingerprint: Annotated[str, "The warning's `fingerprint` from list_open_items (64 hex characters)"],
+    fingerprint: Annotated[
+        str, "The warning's `fingerprint` from list_open_items or get_design_criteria (64 hex characters)"
+    ],
 ) -> str:
     """Dismiss ONE warning you have checked, under the person's grant. A warning is advice: it never holds a confirm, and
     dismissing it changes nothing on the map. Hydrata records the dismissal as the agent's (credential agent key, with

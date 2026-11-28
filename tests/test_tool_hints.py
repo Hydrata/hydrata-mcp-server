@@ -29,6 +29,7 @@ READ_ONLY = {
     "get_terrain",
     "get_terrain_merge",
     "get_delineation",
+    "get_design_criteria",  # reads the Design criteria; only a person changes them
     "get_sub_catchments",
     "get_stream_corridor",  # reads the kept drainage analysis; starts nothing (TASK-4489)
     "list_open_items",  # reads the engineering decisions; decides nothing (TASK-4592)
@@ -104,10 +105,10 @@ def test_tool_hints_the_three_groups_are_disjoint():
 
 async def test_tool_hints_the_table_names_every_one_of_the_51_tools(_server):
     tools = await _tools(_server)
-    assert len(tools) == 59
+    assert len(tools) == 60
     grouped = READ_ONLY | set(WRITES) | SPENDS_COMPUTE
     assert grouped == set(tools), {"unlisted": sorted(set(tools) - grouped), "stale": sorted(grouped - set(tools))}
-    assert len(READ_ONLY) + len(WRITES) + len(SPENDS_COMPUTE) == 59
+    assert len(READ_ONLY) + len(WRITES) + len(SPENDS_COMPUTE) == 60
 
 
 async def test_tool_hints_read_only_tools_say_read_only_and_not_destructive(_server):

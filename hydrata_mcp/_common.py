@@ -432,6 +432,7 @@ TOOL_ANNOTATIONS = {
     "list_open_items": ("List what waits for a person's judgement", True, False, True),
     # TASK-4666 (Decision 953 A): dismisses one warning (advice) under the person's grant; never accepts or rejects.
     "dismiss_warning": ("Dismiss a warning under the person's grant", False, False, True),
+    "get_design_criteria": ("Get the project's design criteria", True, False, True),
 }
 
 

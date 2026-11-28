@@ -565,6 +565,7 @@ SERVER_MODULES = (
     "delineation",
     "catchment_network",
     "open_items",
+    "design_criteria",
     "inputs",
     "observations",
     "calibration",

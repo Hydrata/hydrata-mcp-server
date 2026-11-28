@@ -1143,7 +1143,7 @@
       "additionalProperties": false,
       "properties": {
         "fingerprint": {
-          "description": "The warning's `fingerprint` from list_open_items (64 hex characters)",
+          "description": "The warning's `fingerprint` from list_open_items or get_design_criteria (64 hex characters)",
           "type": "string"
         },
         "project_id": {
@@ -1151,11 +1151,11 @@
           "type": "integer"
         },
         "subject_id": {
-          "description": "The warning's `subject_id` from list_open_items (the line, or the set of sub-catchments)",
+          "description": "The warning's `subject_id` from list_open_items or get_design_criteria (the line, the set of sub-catchments, or the project for design criteria)",
           "type": "integer"
         },
         "subject_type": {
-          "description": "The warning's `subject_type` from list_open_items: 'delineation' (a line) or 'sub_catchments'",
+          "description": "The warning's `subject_type` from list_open_items or get_design_criteria: 'delineation' (a line), 'sub_catchments' or 'design_criteria'",
           "type": "string"
         }
       },
@@ -1428,6 +1428,31 @@
     },
     "name": "get_delineation",
     "title": "Wait for and read a delineation"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get the project's design criteria"
+    },
+    "description": "Read the project's Design criteria: the engineer's design basis for working out flows (the minor and major\nstorms as AEP %, the time of concentration formula or 'not set', the runoff coefficients C, the rainfall (IDF)\ntable, the minimum time of concentration, sensitivity, notes, the levels datum) and its warnings. Read them before\nexplaining or working out flows. Reads only: only a person changes the criteria, in the browser; relay the link.\nEach warning carries its subject_type ('design_criteria'), subject_id (the project) and fingerprint: dismiss one you\nhave checked with dismiss_warning, under the person's grant.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "description": "The project ID",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_design_criteria",
+    "title": "Get the project's design criteria"
   },
   {
     "annotations": {
