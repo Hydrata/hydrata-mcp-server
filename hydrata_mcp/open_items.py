@@ -42,7 +42,9 @@ WARNING_SUBJECTS = (
     "delineation",
     "sub_catchments",
     "design_criteria",
-)  # what the API dismisses: a warning on a line, on sub-catchments, or on the project's design criteria (subject_id = the project)
+    "flow_estimates",
+)  # what the API dismisses: a warning on a line, on sub-catchments, on the project's design criteria (subject_id = the
+#    project), or on a set's flows (TASK-4716: subject_id = the set)
 FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -140,13 +142,13 @@ async def dismiss_warning(
     project_id: Annotated[int, "The project ID"],
     subject_type: Annotated[
         str,
-        "The warning's `subject_type` from list_open_items or get_design_criteria: 'delineation' (a line), "
-        "'sub_catchments' or 'design_criteria'",
+        "The warning's `subject_type` from list_open_items, get_design_criteria or get_flow_estimates: 'delineation' "
+        "(a line), 'sub_catchments', 'design_criteria' or 'flow_estimates'",
     ],
     subject_id: Annotated[
         int,
-        "The warning's `subject_id` from list_open_items or get_design_criteria (the line, the set of sub-catchments, "
-        "or the project for design criteria)",
+        "The warning's `subject_id` from list_open_items, get_design_criteria or get_flow_estimates (the line, the set "
+        "of sub-catchments, or the project for design criteria)",
     ],
     fingerprint: Annotated[
         str, "The warning's `fingerprint` from list_open_items or get_design_criteria (64 hex characters)"

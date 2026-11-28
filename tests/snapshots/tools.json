@@ -1151,11 +1151,11 @@
           "type": "integer"
         },
         "subject_id": {
-          "description": "The warning's `subject_id` from list_open_items or get_design_criteria (the line, the set of sub-catchments, or the project for design criteria)",
+          "description": "The warning's `subject_id` from list_open_items, get_design_criteria or get_flow_estimates (the line, the set of sub-catchments, or the project for design criteria)",
           "type": "integer"
         },
         "subject_type": {
-          "description": "The warning's `subject_type` from list_open_items or get_design_criteria: 'delineation' (a line), 'sub_catchments' or 'design_criteria'",
+          "description": "The warning's `subject_type` from list_open_items, get_design_criteria or get_flow_estimates: 'delineation' (a line), 'sub_catchments', 'design_criteria' or 'flow_estimates'",
           "type": "string"
         }
       },
@@ -1453,6 +1453,48 @@
     },
     "name": "get_design_criteria",
     "title": "Get the project's design criteria"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Read the flow estimates of sub-catchments"
+    },
+    "description": "Read the flow estimates of a set of sub-catchments: per sub-catchment and per node's total catchment the time of\nconcentration by the formula the engineer chose in the Design criteria (and by the other formulas while the\nsensitivity switch is on), the inputs used, and the Minor and Major Rational peak (Q = C i A / 360, m3/s) with its\nrunoff coefficient, intensity (mm/h) and the rainfall-table rows read; per diversion the arriving peak (peaks\nadded, no routing). `to_set_first` lists what the person must set before any number shows. Show the person the\ntable; never choose a formula, a coefficient or a rainfall table, and never type a value: only the person does, in\nthe browser. Read-only.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "description": "The project ID",
+          "type": "integer"
+        },
+        "sub_catchments_id": {
+          "description": "The set of sub-catchments: its `sub_catchments_id`",
+          "type": "integer"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Read this version number (default: the draft, else the latest)"
+        }
+      },
+      "required": [
+        "project_id",
+        "sub_catchments_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_flow_estimates",
+    "title": "Read the flow estimates of sub-catchments"
   },
   {
     "annotations": {

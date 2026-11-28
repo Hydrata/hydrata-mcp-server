@@ -433,6 +433,8 @@ TOOL_ANNOTATIONS = {
     # TASK-4666 (Decision 953 A): dismisses one warning (advice) under the person's grant; never accepts or rejects.
     "dismiss_warning": ("Dismiss a warning under the person's grant", False, False, True),
     "get_design_criteria": ("Get the project's design criteria", True, False, True),
+    # TASK-4716 (epic 4674 W8.5): the flow estimates of a set; the agent shows them, never chooses a formula or a C
+    "get_flow_estimates": ("Read the flow estimates of sub-catchments", True, False, True),
 }
 
 
