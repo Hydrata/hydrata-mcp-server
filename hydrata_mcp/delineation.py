@@ -541,6 +541,15 @@ def _estimate_words(estimate: dict) -> str:
     return "Estimate (a range). " + " ".join(out)
 
 
+# What to ask the person after a refusal: by default, to change a person's or a confirmed delineation in the browser.
+# TASK-4730: a second line on a project with "More than one line" off is not about any delineation; the person turns the
+# switch on (an agent may not: only a person changes the project's lines).
+NEXT_STEP = {
+    "ONE_LINE_PER_PROJECT": 'Ask the user to turn "More than one line" on in the browser (Catchments) if they want another line.',
+}
+DEFAULT_NEXT_STEP = "For a person's or a confirmed delineation, ask the user to change it in the browser."
+
+
 def _refused(body, status: int, what: str) -> dict:
     reply = body if isinstance(body, dict) else {"response": body}
     sentence = _with_fix(reply) or reply.get("error") or reply.get("error_code") or f"HTTP {status}"
@@ -549,10 +558,7 @@ def _refused(body, status: int, what: str) -> dict:
         "http_status": status,
         "error_code": reply.get("error_code"),
         "hydrata_reply": reply,
-        "say_to_user": (
-            f"Refused {what}: {sentence} Nothing changed. For a person's or a confirmed delineation, ask the user to "
-            "change it in the browser."
-        ),
+        "say_to_user": f"Refused {what}: {sentence} Nothing changed. {NEXT_STEP.get(reply.get('error_code'), DEFAULT_NEXT_STEP)}",
     }
     return out
 

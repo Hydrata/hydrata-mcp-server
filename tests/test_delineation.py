@@ -385,6 +385,23 @@ async def test_delineate_catchments_passes_on_the_apis_refusal_of_a_new_line_in_
     assert data["error_code"] == "VALIDATION_ERROR" and "The line has no length." in data["say_to_user"]
 
 
+@respx.mock
+async def test_a_second_line_refused_one_line_per_project_asks_the_person_to_turn_more_than_one_line_on(_server):
+    """TASK-4730: the 409 ONE_LINE_PER_PROJECT relays the API's sentence and says the person turns "More than one line" on
+    in the browser, not 'change a person's or a confirmed delineation'."""
+    _mock_project()
+    respx.get(ESTIMATE).mock(return_value=httpx.Response(200, json=_estimate()))
+    sentence = 'One line per project unless "More than one line" is on.'
+    respx.post(LIST).mock(
+        return_value=httpx.Response(409, json={"error_code": "ONE_LINE_PER_PROJECT", "detail": sentence})
+    )
+    data = _tool_json(await _call_as_caller(_server, "delineate_catchments", NEW_ARGS))
+    assert data["outcome"] == "refused" and data["http_status"] == 409 and data["error_code"] == "ONE_LINE_PER_PROJECT"
+    assert sentence in data["say_to_user"]
+    assert 'turn "More than one line" on in the browser' in data["say_to_user"]
+    assert "confirmed delineation" not in data["say_to_user"]
+
+
 # ---------------------------------------------------------------------------
 # delineate_catchments with an id: change the settings, regroup, no new job
 # ---------------------------------------------------------------------------
