@@ -382,7 +382,8 @@ def _member_doc(member) -> dict | None:
 def _adopted_doc(layer) -> dict | None:
     """The API's adopted layer, with the names a person typed wrapped as data. TASK-4746 (epic 4674 W6.5): an adopted
     entry is a group of layers; ``members`` lists them, top of the map's group first (``status`` 'ready', 'making' while
-    the worker makes the streams and the analysis rasters, 'failed' with its ``error``)."""
+    the worker makes the streams and the analysis rasters, 'failed' with its ``error``, 'missing' when its dataset was deleted:
+    adopting again makes it)."""
     if not isinstance(layer, dict):
         return None
     out = _adopt_words(layer)
