@@ -307,3 +307,91 @@ async def test_dismiss_warning_is_a_write_tool_that_is_not_destructive(_server):
     tools = {t.name: t for t in await _server.mcp.list_tools()}
     annotations = tools["dismiss_warning"].to_mcp_tool().annotations
     assert annotations.read_only_hint is False and annotations.destructive_hint is False
+
+
+# ---------------------------------------------------------------------------
+# TASK-4752: the Design criteria, read; their warnings dismissed; never written
+# ---------------------------------------------------------------------------
+CRITERIA = f"{BASE}/projects/42/design-criteria/"
+CRITERIA_DOC = {
+    "project": 42,
+    "tc_formula": "kirpich",
+    "peak_flow_method": "rational",
+    "minor_aep_pct": 10.0,
+    "major_aep_pct": 1.0,
+    "runoff_c_minor": 0.6,
+    "runoff_c_major": 0.7,
+    "starting_values_accepted": True,
+    "rainfall_table": 5,
+    "min_tc_min": 5.0,
+    "show_sensitivity": False,
+    "notes": "Council IFD 2019.",
+    "levels_datum": {"datum": "AHD", "label": "AHD", "declared_by": "dave", "declared_at": "2026-11-28T00:00:00"},
+    "updated_at": "2026-11-28T01:00:00+00:00",
+    "tc_formulas": [{"value": "kirpich", "name": "Kirpich"}, {"value": "bransby_williams", "name": "Bransby Williams"}],
+    "rainfall_tables": [{"id": 5, "name": "Site IFD", "derived": False}],
+    "warnings": [
+        {
+            "code": "TABLE_MISSING_MAJOR",
+            "sentence": "Site IFD has no column for the Major storm (1% AEP).",
+            "fingerprint": FP,
+            "dismissed": None,
+        }
+    ],
+}
+
+
+@respx.mock
+async def test_get_design_criteria_reads_every_criterion_and_each_warning_carries_what_dismiss_needs(_server):
+    _mock_project()
+    route = respx.get(CRITERIA).mock(return_value=httpx.Response(200, json=CRITERIA_DOC))
+    data = _tool_json(await _call_as_caller(_server, "get_design_criteria", {"project_id": 42}))
+    assert route.called and route.calls[0].request.method == "GET"
+    assert data["storms"] == {"minor_aep_pct": 10.0, "major_aep_pct": 1.0}
+    assert data["tc_formula"] == {"value": "kirpich", "name": "Kirpich"}
+    assert data["runoff_c"] == {"minor": 0.6, "major": 0.7} and data["min_tc_min"] == 5.0
+    assert data["rainfall_table"]["id"] == 5 and "Site IFD" in data["rainfall_table"]["name"]
+    assert data["show_sensitivity"] is False and "Council IFD 2019." in data["notes"]
+    assert data["levels_datum"]["datum"] == "AHD"
+    [warning] = data["warnings"]
+    assert (warning["subject_type"], warning["subject_id"], warning["fingerprint"]) == ("design_criteria", 42, FP)
+    assert data["open_warning_count"] == 1
+    assert "Only a person changes the design criteria" in data["rule"] and "dismiss_warning" in data["rule"]
+    assert "Kirpich" in data["say_to_user"] and "1 warning open" in data["say_to_user"]
+
+
+@respx.mock
+async def test_get_design_criteria_says_not_set_for_no_formula_and_no_table(_server):
+    _mock_project()
+    doc = {**CRITERIA_DOC, "tc_formula": None, "rainfall_table": None, "levels_datum": None, "warnings": []}
+    respx.get(CRITERIA).mock(return_value=httpx.Response(200, json=doc))
+    data = _tool_json(await _call_as_caller(_server, "get_design_criteria", {"project_id": 42}))
+    assert data["tc_formula"] == data["rainfall_table"] == data["levels_datum"] == "not set"
+    assert data["open_warning_count"] == 0 and "formula not set" in data["say_to_user"]
+
+
+@respx.mock
+async def test_dismiss_warning_takes_a_design_criteria_warning_by_the_project(_server):
+    _mock_project()
+    route = respx.post(DECISIONS).mock(return_value=httpx.Response(201, json={"decision": {"id": 40}}))
+    data = _tool_json(await _dismiss(_server, subject_type="design_criteria", subject_id=42, fingerprint=FP))
+    assert json.loads(route.calls[0].request.content) == {
+        "subject_type": "design_criteria",
+        "subject_id": 42,
+        "fingerprint": FP,
+        "decision": "dismissed",
+    }
+    assert data["outcome"] == "dismissed" and data["decision_id"] == 40
+
+
+async def test_no_tool_writes_the_design_criteria(_server):
+    """Only a person changes them: no tool PATCHes design-criteria/ (the API refuses an agent key too)."""
+    from pathlib import Path
+
+    import hydrata_mcp
+
+    sources = " ".join(p.read_text() for p in Path(hydrata_mcp.__file__).parent.glob("*.py"))
+    assert "design-criteria/" in sources
+    assert '.patch(f"/projects/{project_id}/design-criteria' not in sources
+    names = {t.name for t in await _server.mcp.list_tools()}
+    assert "get_design_criteria" in names and not any("criteria" in n and n != "get_design_criteria" for n in names)

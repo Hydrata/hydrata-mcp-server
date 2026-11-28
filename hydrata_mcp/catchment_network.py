@@ -1,9 +1,11 @@
 """Epic 4445 W11.4 - sub-catchments through four tools (D16: an agent edits; what overrules the terrain is a proposal).
 
-create_sub_catchments  - creates sub-catchments from a High resolution line's catchments, by a target number (about 20 by
-                         default) or a stream threshold, with forced points; or creates a set again. A fast-screen result is
-                         refused with the engine's sentence ('High res only', D20). A terrain too large for the web server is
-                         done on cloud compute: the answer is 'creating', and get_sub_catchments waits for it.
+create_sub_catchments  - divides a High resolution line's catchments into sub-catchments by ONE maximum area (epic 4674
+                         W4, max_area_ha), with forced points; or divides a set again. estimate_only first answers the
+                         preview (how many catchments are over the maximum, about how many sub-catchments, the suggested
+                         value), which the agent states before it divides. An old coarse result is refused with the
+                         engine's sentence ('High res only', D20). A terrain too large for the web server is done on cloud
+                         compute: the answer is 'creating', and get_sub_catchments waits for it.
 get_sub_catchments     - the sets of a line, or one set read compactly: nodes, sub-catchments, reaches and their facts (each
                          fact's definition, unit and source once, in `fact_definitions`), the 'can share water' notes, the
                          dragged boundaries and the proposals waiting for a person, and the marks ('The line has run again
@@ -27,7 +29,7 @@ drainage point, `diverted_to`), each diversion link with its facts (area arrivin
 sub-catchment's `label_point` (inside its own piece); a diversion ticked or unticked in step 2 since reads 'Diversions
 changed in step 2.' (never a blocker), and edit_sub_catchments' take_diversions_in takes them in with every edit made again:
 a preview first (nothing stored, the edits made again and those that cannot be, each with its sentence), then preview
-false. create_sub_catchments' estimate_only answers what Create would make (TASK-4587), nothing stored.
+false. create_sub_catchments' estimate_only answers the divide's preview (TASK-4697), nothing stored.
 
 No tool confirms (a person does, in the browser) or stores a drainage barrier. Adopting the confirmed sub-catchments is part
 of adopting a line's catchments (adopt_catchments). Words (Decision 889): sub-catchments, create and divide. The API's own
@@ -130,9 +132,40 @@ def _proposal(p: dict) -> dict:
     return out
 
 
+def _names(names) -> dict | None:
+    """TASK-4705: {'form': 'chainage' | 'name', 'chainage_names', 'provisional', 'changes'} of a named version, or None
+    for a set divided before names (its numbers stay)."""
+    if not isinstance(names, dict):
+        return None
+    changes = names.get("changes") if isinstance(names.get("changes"), dict) else None
+    listed = None
+    if changes is not None:
+        listed = {
+            "changed": [
+                {"from": _data(c.get("from")), "to": _data(c.get("to"))}
+                for c in changes.get("changed") or []
+                if isinstance(c, dict)
+            ],
+            **{k: [_data(n) for n in changes.get(k) or []] for k in ("added", "retired")},
+        }
+    return {
+        "form": names.get("form"),
+        "chainage_names": names.get("form") == "chainage",
+        "provisional": bool(names.get("provisional")),
+        "changes": listed,
+    }
+
+
+NAMES_PROVISIONAL = "The names are provisional until a person confirms."
+
+
 def _sentences(version: dict) -> list[str]:
     """The marks and waits of a version, as sentences to relay."""
     out = []
+    if version.get("names_sentence"):
+        out.append(version["names_sentence"])  # TASK-4705: a set divided before names keeps its numbers
+    elif isinstance(version.get("names"), dict) and version["names"].get("provisional"):
+        out.append(NAMES_PROVISIONAL)
     # the line having run again, or (W12.5, TASK-4576) a set created by an earlier rule: the one blocker, as on the screen
     if version.get("line_changed_since") or version.get("earlier_rule"):
         mark = version.get("line_changed_sentence") or version.get("earlier_rule_sentence")
@@ -272,8 +305,12 @@ def _version(version, full=True, definitions=None, shapes_of=()) -> dict | None:
         "status": version.get("status"),
         "based_on": version.get("based_on"),
         "how_created": {
-            "method": how.get("by"),  # target or threshold ("by" would read as a person's text)
-            **{k: how.get(k) for k in ("target_count", "threshold_m2", "min_area_m2") if how.get(k) is not None},
+            "method": how.get("by"),  # max_area, target or threshold ("by" would read as a person's text)
+            **{
+                k: how.get(k)
+                for k in ("max_area_m2", "target_count", "threshold_m2", "min_area_m2")
+                if how.get(k) is not None
+            },
             "forced_points": len(how.get("forced_points") or []),
         },
         "counts": {"sub_catchments": sizes.get("count"), "nodes": sizes.get("node_count")},
@@ -286,6 +323,8 @@ def _version(version, full=True, definitions=None, shapes_of=()) -> dict | None:
         "diversions_changed_since": bool(version.get("diversions_changed_since")),
         **({"diversions_changed": version["diversions_changed"]} if version.get("diversions_changed") else {}),
         "culverts": _culverts(version),
+        # TASK-4705: how the names are formed (chainage, or the line's Name) and what confirming changes in them
+        "names": _names(version.get("names")),
         "sentences": _sentences(version),
     }
     if not full or "sub_catchments" not in version:
@@ -306,14 +345,25 @@ def _version(version, full=True, definitions=None, shapes_of=()) -> dict | None:
         }
         for n in version.get("nodes") or []
     ]
+    # epic 4674 W5 (TASK-4705): a sub-catchment's `id` is its permanent ID (the same in every version and after every
+    # edit; edits take it), its `name` (CH18+335-01A, or <Name>-01A), `provisional` until a person confirms, and `drains_to`
+    # the name of the sub-catchment it drains into ('Line': to the line); `drains_to_node` the node. A set divided before
+    # names keeps its numbers (`label`) and the API's id.
+    uid_of = {
+        s.get("id"): s.get("uid") or s.get("id") for s in version.get("sub_catchments") or [] if isinstance(s, dict)
+    }
     out["sub_catchments"] = [
         {
-            **{k: s.get(k) for k in ("id", "label", "drains_to", "drains_to_outside", "line_catchment_id", "area_ha")},
+            "id": s.get("uid") or s.get("id"),
+            **({"name": _data(s.get("name")), "provisional": bool(s.get("provisional"))} if s.get("name") else {}),
+            "drains_to": _data(s.get("drains_to_name")) if s.get("name") else s.get("drains_to"),
+            **({"drains_to_node": s.get("drains_to")} if s.get("name") else {}),
+            **{k: s.get(k) for k in ("label", "drains_to_outside", "line_catchment_id", "area_ha")},
             # W12.5 (TASK-4582): where its label sits, inside its own piece, as [lon, lat]
             "label_point": _point(s.get("label_point")),
             "facts": _compact_facts(s.get("facts"), definitions),
-            "notes": [_note(n) for n in s.get("notes") or []],
-            **({"outline": _rounded(s.get("polygon"))} if s.get("id") in shapes_of else {}),
+            "notes": [{**_note(n), "other": uid_of.get(n.get("other"), n.get("other"))} for n in s.get("notes") or []],
+            **({"outline": _rounded(s.get("polygon"))} if {s.get("id"), s.get("uid")} & set(shapes_of) else {}),
         }
         for s in version.get("sub_catchments") or []
     ]
@@ -430,7 +480,7 @@ def _refused(body, status: int, what: str) -> dict:
             out[key] = reply[key]
     if reply.get("error_code") in ("HIGH_RES_ONLY", "NOT_RUN"):
         out["next_step"] = (
-            "Run the line at High resolution (delineate_catchments with mode 'full'), wait with get_delineation, then "
+            "Run the line again (delineate_catchments with run_again=True), wait with get_delineation, then "
             "create the sub-catchments."
         )
     return out
@@ -459,13 +509,11 @@ async def create_sub_catchments(
         "To create a set again (its draft, or a new draft after a confirmed version): its `sub_catchments_id`. Omit it "
         "to create a new set. An agent creates again only a set an agent made.",
     ] = None,
-    target_count: Annotated[
-        int | None, "About how many sub-catchments to make (1 to 500). The default is about 20. Not with threshold_m2."
-    ] = None,
-    threshold_m2: Annotated[
+    max_area_ha: Annotated[
         float | None,
-        "Instead of a target number: the stream threshold in square metres (a stream starts where this much ground "
-        "drains to it). Not with target_count.",
+        "The largest a sub-catchment may be, in hectares: a catchment at or under it stays one sub-catchment, a larger "
+        "one is divided until every piece fits. The person chooses it: read the preview (estimate_only) and its "
+        "suggested value first, and state them. Omitted: the suggested value (the largest catchment over 20).",
     ] = None,
     catchment_ids: Annotated[
         list[int] | None,
@@ -478,29 +526,25 @@ async def create_sub_catchments(
     name: Annotated[str, "A short name for a new set (up to 200 characters)"] = "",
     estimate_only: Annotated[
         bool,
-        "True: create nothing, and answer what Create would make with these choices (the stream threshold and the "
-        "number of sub-catchments and nodes, the engine's own figures), as the step shows before Create.",
+        "True: divide nothing, and answer the preview at max_area_ha (or at the suggested value): how many catchments "
+        "are over it, about how many sub-catchments that makes, and the suggested value. Nothing is stored.",
     ] = False,
 ) -> str:
-    """Create sub-catchments from a line's catchments: each sub-catchment drains to a node, with its measured facts (area,
-    slope, flow length...), the nodes' total catchments and the reaches between nodes.
+    """Divide a line's catchments into sub-catchments by one maximum area: each sub-catchment drains to a node, with its
+    measured facts (area, slope, flow length...), the nodes' total catchments and the reaches between nodes.
 
-    The line must have a High resolution result: a fast-screen result is refused with the sentence 'High res only' (run
-    the line at High resolution first). Creating is by a target number (about 20 by default) or a stream threshold, not
-    both. On a terrain too large for the web server it is done on cloud compute: the answer is `creating` and
-    get_sub_catchments waits for it. The result is a draft: tell the user a person confirms it on the map (you cannot),
-    and give them the link (`ui_url`). Shapes stay on the map. With estimate_only, nothing is created: the answer is
-    the threshold and number Create would make (the number made can differ from the one asked for).
+    Before dividing, call it with estimate_only=true and tell the person the preview (how many catchments are over the
+    maximum, about how many sub-catchments, the suggested value), and ask them for the maximum. Never choose the number
+    for them without saying so. The line must have a High resolution result: an old coarse result is refused with the
+    sentence 'High res only' (run the line again first). On a terrain too large for the web server it is done on cloud
+    compute: the answer is `creating` and get_sub_catchments waits for it. The result is a draft: tell the user a person
+    confirms it on the map (you cannot), and give them the link (`ui_url`). Shapes stay on the map.
     """
-    if target_count is not None and threshold_m2 is not None:
-        raise ToolError("Give target_count or threshold_m2, not both. Nothing was sent.")
     payload: dict = {}
     if sub_catchments_id is None:
         payload["delineation_id"] = delineation_id
-    if target_count is not None:
-        payload["target_count"] = target_count
-    if threshold_m2 is not None:
-        payload["threshold_m2"] = float(threshold_m2)
+    if max_area_ha is not None:
+        payload["max_area_ha"] = float(max_area_ha)
     if catchment_ids is not None:
         payload["catchment_ids"] = list(catchment_ids)
     if forced_points:
@@ -516,7 +560,7 @@ async def create_sub_catchments(
     body, status = await _post(path, payload)
     links = _links(delineation_id)
     if status >= 400:
-        result = _refused(body, status, "creating the sub-catchments")
+        result = _refused(body, status, "dividing into sub-catchments")
         say = result.pop("say_to_user")
         await _hand_back(result, project_id, {"http_status": status, "error_code": result["error_code"]}, say, **links)
         return json.dumps(result, indent=2)
@@ -534,15 +578,17 @@ async def create_sub_catchments(
             "read is normal: read again later."
         )
         say = (
-            f"The sub-catchments of {line} are being created on cloud compute (set {doc.get('id')}). "
+            f"The sub-catchments of {line} are being divided on cloud compute (set {doc.get('id')}). "
             f"{_data(job.get('sentence')) or ''}".rstrip()
         )
     else:
         result["outcome"] = "created_again" if again else "created"
         counts = version.get("counts") or {}
+        maximum = (version.get("how_created") or {}).get("max_area_m2")
+        at = f" at a maximum of {_ha(maximum)} ha" if isinstance(maximum, (int, float)) else ""
         say = (
-            f"I created {_plural(counts.get('sub_catchments') or 0, 'sub-catchment')} "
-            f"({_plural(counts.get('nodes') or 0, 'node')}) from {line} (set {doc.get('id')}, version "
+            f"I divided {line} into {_plural(counts.get('sub_catchments') or 0, 'sub-catchment')}{at} "
+            f"({_plural(counts.get('nodes') or 0, 'node')}; set {doc.get('id')}, version "
             f"{version.get('number')}, a draft). Open the link to see them; a person confirms them on the map."
         )
     result["http_status"] = status
@@ -552,23 +598,49 @@ async def create_sub_catchments(
     return json.dumps(result, indent=2)
 
 
-async def _estimate(project_id, body, status: int, links: dict) -> str:
-    """TASK-4587: what Create would make (the server's estimate_only), nothing stored."""
-    reply = body if isinstance(body, dict) else {}
-    estimate = reply.get("estimate") if isinstance(reply.get("estimate"), dict) else {}
-    estimate = {k: estimate.get(k) for k in ("threshold_m2", "count", "node_count", "target_count", "sentence")}
-    count, nodes, threshold, target = (estimate[k] for k in ("count", "node_count", "threshold_m2", "target_count"))
-    if isinstance(count, int) and isinstance(threshold, (int, float)):
-        asked = f"at {target}" if target is not None else "at that stream threshold"
+def _ha(value_m2) -> str:
+    return f"{value_m2 / 10_000:,.4g}"
+
+
+PREVIEW_OVER_SHOWN = 10
+
+
+async def _preview(project_id, preview: dict, status: int, links: dict) -> str:
+    """TASK-4697: the divide's preview at a maximum (the server's estimate_only), nothing stored."""
+    keys = ("max_area_ha", "suggested_max_area_ha", "catchment_count", "over_count", "about_count", "sentence")
+    shown = {k: preview.get(k) for k in keys}
+    over = [o for o in preview.get("over") or [] if isinstance(o, dict)]
+    shown["over"] = [
+        {k: o.get(k) for k in ("catchment_id", "name", "chainage_m", "area_ha", "about")}
+        for o in over[:PREVIEW_OVER_SHOWN]
+    ]
+    maximum, suggested = shown["max_area_ha"], shown["suggested_max_area_ha"]
+    # gate G2 pre-walk G2-01: a maximum under the line's Minimum catchment area is the divide's refusal sentence
+    refusal = preview.get("refusal") if isinstance(preview.get("refusal"), str) else None
+    if refusal:
+        shown["refusal"] = refusal
+    say = (
+        f"At a maximum of {maximum:,.4g} ha: {_data(shown['sentence'])}. The suggested maximum is {suggested:,.4g} ha. "
+        "Nothing was stored; ask the person for the maximum before dividing."
+        if isinstance(maximum, (int, float)) and isinstance(suggested, (int, float))
+        else "No preview here. Nothing was stored."
+    )
+    if refusal and isinstance(suggested, (int, float)):
         say = (
-            f"Creating {asked} would make {_plural(count, 'sub-catchment')} ({_plural(nodes or 0, 'node')}) at a "
-            f"stream threshold of {round(threshold / 10_000, 2):g} ha. Nothing was stored."
+            f"A divide at {maximum:,.4g} ha would be refused: {refusal} The suggested maximum is "
+            f"{suggested:,.4g} ha. Nothing was stored; ask the person for the maximum before dividing."
         )
-    else:
-        say = f"{_data(estimate.get('sentence')) or 'No estimate here.'} Nothing was stored."
-    result = {"outcome": "estimate", "http_status": status, "estimate": estimate}
-    await _hand_back(result, project_id, {"estimate": estimate}, say, **links)
+    result = {"outcome": "preview", "http_status": status, "preview": shown}
+    await _hand_back(result, project_id, {"preview": {k: shown[k] for k in keys}}, say, **links)
     return json.dumps(result, indent=2)
+
+
+async def _estimate(project_id, body, status: int, links: dict) -> str:
+    """TASK-4697: the divide's preview (the server's estimate_only), nothing stored."""
+    reply = body if isinstance(body, dict) else {}
+    return await _preview(
+        project_id, reply.get("preview") if isinstance(reply.get("preview"), dict) else {}, status, links
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -589,12 +661,12 @@ async def get_sub_catchments(
     ] = POLL_DEFAULT_TIMEOUT_SECONDS,
     poll_interval_seconds: Annotated[float, "Seconds between polls (default 5)"] = 5.0,
     outlines_of: Annotated[
-        list[int] | None,
+        list[int | str] | None,
         "With sub_catchments_id: the sub-catchments whose outlines to include (GeoJSON in lon/lat, as `outline`), for "
         "example the two either side of a boundary you want to propose moving. At most 10.",
     ] = None,
     streams_of: Annotated[
-        list[int] | None,
+        list[int | str] | None,
         "With sub_catchments_id: the sub-catchments whose streams to include (GeoJSON MultiLineString in lon/lat, as "
         "`streams`): the streams a divide goes on, as the map draws them. Every sub-catchment then says `has_stream` "
         "(false: no stream to divide on; add a forced point instead). At most 10.",
@@ -672,9 +744,9 @@ async def _streams(project_id, set_id, version: dict, wanted: list) -> dict:
     except HydrataAPIError as exc:
         return {"sentence": _data(str(exc))}
     doc = doc if isinstance(doc, dict) else {}
-    marks = {s.get("id"): s for s in doc.get("sub_catchments") or [] if isinstance(s, dict)}
+    marks = {s.get("label"): s for s in doc.get("sub_catchments") or [] if isinstance(s, dict)}
     for sub in version.get("sub_catchments") or []:
-        mark = marks.get(sub.get("id")) or {}
+        mark = marks.get(sub.get("label")) or {}
         sub["has_stream"] = bool(mark.get("has_stream"))
         if sub.get("id") in wanted and mark.get("has_stream"):
             sub["streams"] = _rounded(mark.get("streams"))
@@ -714,7 +786,9 @@ async def edit_sub_catchments(
     ],
     lon: Annotated[float | None, "For divide, move_node and add_forced_point: longitude (WGS84)"] = None,
     lat: Annotated[float | None, "For divide, move_node and add_forced_point: latitude (WGS84)"] = None,
-    sub_catchment_ids: Annotated[list[int] | None, "For merge: the ids of the two sub-catchments"] = None,
+    sub_catchment_ids: Annotated[
+        list[int | str] | None, "For merge: the ids of the two sub-catchments (get_sub_catchments' `id`)"
+    ] = None,
     node_id: Annotated[int | None, "For move_node: the node's id"] = None,
     node_kind: Annotated[
         Literal["forced_point", "culvert_inlet"], "For add_forced_point: a forced point (default) or a culvert inlet"
@@ -975,7 +1049,7 @@ async def _propose_link(project_id, sub_catchments_id, payload: dict) -> str:
 async def propose_sub_catchment_boundary(
     project_id: Annotated[int, "The project ID (Editor rights)"],
     sub_catchments_id: Annotated[int, "The set: its `sub_catchments_id`"],
-    sub_catchment_ids: Annotated[list[int], "The two sub-catchments either side of the boundary (their ids)"],
+    sub_catchment_ids: Annotated[list[int | str], "The two sub-catchments either side of the boundary (their ids)"],
     line: Annotated[
         list[list[float]],
         "The new stretch of boundary as [[lon, lat], ...] (at least 2 points, WGS84). Start and end it ON the boundary "
@@ -1008,6 +1082,10 @@ async def propose_sub_catchment_boundary(
         before = await client.get(_path(project_id, sub_catchments_id))
         rows = ((before or {}).get("version") or {}).get("sub_catchments") or [] if isinstance(before, dict) else []
         labels = {s.get("id"): s.get("label") for s in rows if isinstance(s, dict)}
+        # TASK-4705: by its permanent ID, the name a person sees
+        labels.update(
+            {s.get("uid"): s.get("name") or s.get("label") for s in rows if isinstance(s, dict) and s.get("uid")}
+        )
     except Exception:  # the labels only word the answer; the proposal is filed either way
         labels = {}
     payload = {

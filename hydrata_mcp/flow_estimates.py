@@ -1,0 +1,132 @@
+"""TASK-4716 (epic 4674 W8.5): an agent reads the flow estimates of a set of sub-catchments.
+
+get_flow_estimates - hydrata GET /api/v2/anuga/projects/<pid>/sub-catchments/<id>/flows/: per sub-catchment and per
+                     node's total catchment the time of concentration by the formula the engineer chose in the Design
+                     criteria (and by the other formulas while the sensitivity switch is on), the inputs used, and the
+                     Minor and Major Rational peak (Q = C i A / 360) with its runoff coefficient and intensity; per
+                     diversion the arriving peak ("peaks added, no routing"); what must be set first and the warnings.
+                     Reads only. The agent shows the table; it never chooses a formula or a coefficient: only the
+                     person sets them, in the browser (Design criteria, or a typed value in the Flows step).
+"""
+
+import json
+from typing import Annotated
+
+from ._common import _data, _tool, client
+from ._helpers import _hand_back
+
+FLOWS_RULE = (
+    "Show the person the table as it is. Never choose a time of concentration formula, a runoff coefficient, a rainfall "
+    "table or Snyder's Ct, and never type a value: only the person sets them, in the browser (the Design criteria "
+    "panel, or a typed value in the Flows step). A peak at a receiving drainage point is the peaks added, no routing: "
+    "an upper bound."
+)
+
+
+def _sig(value, digits=3):
+    return None if value is None else float(f"{value:.{digits}g}")
+
+
+def _peaks(row: dict) -> dict:
+    out = {}
+    for storm, p in (row.get("peaks") or {}).items():
+        out[storm] = {
+            "q_m3s": _sig(p.get("q_m3s")),
+            "c": p.get("c"),
+            "intensity_mm_h": _sig(p.get("intensity_mm_h")),
+            "rainfall_rows": p.get("rows") or [],
+            "no_flow": _data(p["sentence"]) if p.get("sentence") else None,
+        }
+    return out
+
+
+def _row(row: dict) -> dict:
+    out = {
+        "kind": row.get("kind"),
+        "id": row.get("id"),
+        "name": _data(row["name"]) if row.get("name") else None,
+        "area_ha": _sig(row.get("area_ha"), 4),
+        "typed": row.get("typed"),
+    }
+    if "tc_min" in row:
+        out.update(
+            tc_min=_sig(row.get("tc_min")),
+            duration_min=_sig(row.get("duration_min")),
+            tc_by_formula={k: _sig((v or {}).get("tc_min")) for k, v in (row.get("tc") or {}).items()},
+            inputs=row.get("inputs"),
+            peaks=_peaks(row),
+        )
+        if row.get("out_of_range"):
+            out["out_of_range"] = _data(row["out_of_range"])
+    if row.get("arriving") is not None:
+        out["arriving"] = [{"from_node": a.get("from_node"), "figure": a.get("figure")} for a in row["arriving"]]
+        out["figure"] = row.get("figure")
+        out["figure_note"] = row.get("figure_note")
+    elif "figure" in row:
+        out["figure"] = row.get("figure")
+    return out
+
+
+def flows_view(project_id, set_id, doc: dict) -> dict:
+    """What the tool answers from the API's flows doc."""
+    warnings = [
+        {
+            "code": w.get("code"),
+            "sentence": _data(str(w.get("sentence") or "")),
+            "dismissed": w.get("dismissed"),
+            "subject_type": "flow_estimates" if w.get("fingerprint") else None,
+            "subject_id": set_id if w.get("fingerprint") else None,
+            "fingerprint": w.get("fingerprint"),
+        }
+        for w in doc.get("warnings") or []
+        if isinstance(w, dict)
+    ]
+    return {
+        "project_id": project_id,
+        "sub_catchments_id": set_id,
+        "version": doc.get("version"),
+        "ready": bool(doc.get("ready")),
+        "to_set_first": [_data(str(b.get("sentence") or "")) for b in doc.get("blockers") or [] if isinstance(b, dict)],
+        "criteria": doc.get("criteria"),
+        "storms": doc.get("storms"),
+        "formulas": doc.get("formulas"),
+        "sub_catchments": [_row(r) for r in doc.get("sub_catchments") or [] if isinstance(r, dict)],
+        "nodes": [_row(r) for r in doc.get("nodes") or [] if isinstance(r, dict)],
+        "diversions": doc.get("diversions") or [],
+        "warnings": warnings,
+        "rule": FLOWS_RULE,
+    }
+
+
+def _say(view: dict) -> str:
+    if not view["ready"]:
+        first = "; ".join(str(s) for s in view["to_set_first"]) or "the design criteria"
+        return f"No flows yet: {first}. The person sets them in the Design criteria panel."
+    name = (view.get("criteria") or {}).get("tc_formula_name")
+    return (
+        f"Flows of {len(view['sub_catchments'])} sub-catchments by the {name} time of concentration, Rational peaks for "
+        "the Minor and Major storms. Show the table; the person chooses the formula and the coefficients."
+    )
+
+
+@_tool("get_flow_estimates")
+async def get_flow_estimates(
+    project_id: Annotated[int, "The project ID"],
+    sub_catchments_id: Annotated[int, "The set of sub-catchments: its `sub_catchments_id`"],
+    version: Annotated[int | None, "Read this version number (default: the draft, else the latest)"] = None,
+) -> str:
+    """Read the flow estimates of a set of sub-catchments: per sub-catchment and per node's total catchment the time of
+    concentration by the formula the engineer chose in the Design criteria (and by the other formulas while the
+    sensitivity switch is on), the inputs used, and the Minor and Major Rational peak (Q = C i A / 360, m3/s) with its
+    runoff coefficient, intensity (mm/h) and the rainfall-table rows read; per diversion the arriving peak (peaks
+    added, no routing). `to_set_first` lists what the person must set before any number shows. Show the person the
+    table; never choose a formula, a coefficient or a rainfall table, and never type a value: only the person does, in
+    the browser. Read-only.
+    """
+    params = {"version": version} if version is not None else None
+    doc = await client.get(f"/projects/{project_id}/sub-catchments/{sub_catchments_id}/flows/", params=params)
+    view = flows_view(project_id, sub_catchments_id, doc if isinstance(doc, dict) else {})
+    await _hand_back(
+        view, project_id, {"ready": view["ready"], "sub_catchments": len(view["sub_catchments"])}, _say(view)
+    )
+    return json.dumps(view, indent=2)

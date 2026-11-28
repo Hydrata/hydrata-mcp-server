@@ -41,7 +41,10 @@ OPEN_ITEMS_RULE = (
 WARNING_SUBJECTS = (
     "delineation",
     "sub_catchments",
-)  # what the API dismisses: a warning on a line, or on sub-catchments
+    "design_criteria",
+    "flow_estimates",
+)  # what the API dismisses: a warning on a line, on sub-catchments, on the project's design criteria (subject_id = the
+#    project), or on a set's flows (TASK-4716: subject_id = the set)
 FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -138,12 +141,18 @@ NOT_A_WARNING = (
 async def dismiss_warning(
     project_id: Annotated[int, "The project ID"],
     subject_type: Annotated[
-        str, "The warning's `subject_type` from list_open_items: 'delineation' (a line) or 'sub_catchments'"
+        str,
+        "The warning's `subject_type` from list_open_items, get_design_criteria or get_flow_estimates: 'delineation' "
+        "(a line), 'sub_catchments', 'design_criteria' or 'flow_estimates'",
     ],
     subject_id: Annotated[
-        int, "The warning's `subject_id` from list_open_items (the line, or the set of sub-catchments)"
+        int,
+        "The warning's `subject_id` from list_open_items, get_design_criteria or get_flow_estimates (the line, the set "
+        "of sub-catchments, or the project for design criteria)",
     ],
-    fingerprint: Annotated[str, "The warning's `fingerprint` from list_open_items (64 hex characters)"],
+    fingerprint: Annotated[
+        str, "The warning's `fingerprint` from list_open_items or get_design_criteria (64 hex characters)"
+    ],
 ) -> str:
     """Dismiss ONE warning you have checked, under the person's grant. A warning is advice: it never holds a confirm, and
     dismissing it changes nothing on the map. Hydrata records the dismissal as the agent's (credential agent key, with
