@@ -260,6 +260,24 @@ async def test_create_sub_catchments_on_cloud_compute_answers_creating_and_how_t
 
 
 @respx.mock
+async def test_create_sub_catchments_run_as_a_job_on_the_web_server_answers_creating_without_cloud_words(_server):
+    # TASK-4776: a long divide on the web server runs as a job: 202, and the agent waits for it the same way
+    _mock_project()
+    doc = _doc()
+    doc["version"] = None
+    doc["job"] = {
+        "process_id": "p-2",
+        "runs_on": "web_server",
+        "state": "running",
+        "sentence": "Dividing. The sub-catchments appear here when it is done.",
+    }
+    respx.post(LIST).mock(return_value=httpx.Response(202, json=doc))
+    data = _tool_json(await _call_as_caller(_server, "create_sub_catchments", {"project_id": 42, "delineation_id": 9}))
+    assert data["outcome"] == "creating" and data["job"]["runs_on"] == "web_server"
+    assert "get_sub_catchments" in data["next_step"] and "cloud compute" not in data["say_to_user"]
+
+
+@respx.mock
 async def test_create_sub_catchments_refuses_both_a_target_and_a_threshold_before_sending(_server):
     # epic 4674 W4 (TASK-4699): the tool takes neither any more; a call with them is refused before anything is sent
     post = respx.post(LIST).mock(return_value=httpx.Response(201, json=_doc()))
@@ -549,6 +567,22 @@ async def test_get_sub_catchments_waits_for_a_creation_on_cloud_compute(_server)
         )
     )
     assert data["outcome"] == "ready" and data["polls"] == 2 and data["version"]["counts"]["sub_catchments"] == 2
+
+
+@respx.mock
+async def test_get_sub_catchments_waits_for_a_divide_again_while_its_earlier_version_shows(_server):
+    # TASK-4776: a set divided again shows its earlier version until the job saves the new one
+    running = _doc()
+    running["job"] = {"process_id": "p-2", "runs_on": "web_server", "state": "running", "sentence": "Dividing."}
+    respx.get(SET).mock(side_effect=[httpx.Response(200, json=running), httpx.Response(200, json=_doc())])
+    data = _tool_json(
+        await _call_as_caller(
+            _server,
+            "get_sub_catchments",
+            {"project_id": 42, "sub_catchments_id": 7, "timeout_seconds": 5, "poll_interval_seconds": 0},
+        )
+    )
+    assert data["outcome"] == "ready" and data["polls"] == 2
 
 
 # ---------------------------------------------------------------------------
