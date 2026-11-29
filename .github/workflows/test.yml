@@ -9,9 +9,13 @@ on:
 permissions:
   contents: read
 
+# TASK-4769: a new push to a pull request cancels that PR's run still in flight
+# (only the newest commit's result counts); every other run (push to trunk,
+# schedule, dispatch) gets its own group (run_id), so trunk runs never cancel
+# or queue behind each other.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
