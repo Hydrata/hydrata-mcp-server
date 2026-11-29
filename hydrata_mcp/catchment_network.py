@@ -578,7 +578,7 @@ async def create_sub_catchments(
             "read is normal: read again later."
         )
         say = (
-            f"The sub-catchments of {line} are being divided on cloud compute (set {doc.get('id')}). "
+            f"The sub-catchments of {line} are being divided{_where(job)} (set {doc.get('id')}). "
             f"{_data(job.get('sentence')) or ''}".rstrip()
         )
     else:
@@ -596,6 +596,11 @@ async def create_sub_catchments(
     summary = {"sub_catchments_id": doc.get("id"), "version": version.get("number"), **(version.get("counts") or {})}
     await _hand_back(result, project_id, summary, say, **links)
     return json.dumps(result, indent=2)
+
+
+def _where(job: dict) -> str:
+    """TASK-4776: ' on cloud compute' for a job there; nothing for a divide run as a job on the web server."""
+    return "" if (job or {}).get("runs_on") == "web_server" else " on cloud compute"
 
 
 def _ha(value_m2) -> str:
@@ -706,7 +711,8 @@ async def get_sub_catchments(
         return await client.get(_path(project_id, sub_catchments_id), params=params)
 
     def creating(doc) -> bool:
-        return isinstance(doc, dict) and ((doc.get("job") or {}).get("state") == "running") and not doc.get("version")
+        # TASK-4776: a set divided again keeps showing its earlier version while the job runs: wait for the job
+        return isinstance(doc, dict) and ((doc.get("job") or {}).get("state") == "running")
 
     doc, polls, elapsed, timed_out = await _poll_until(
         fetch, lambda d: not creating(d), timeout_seconds, poll_interval_seconds
@@ -727,7 +733,7 @@ async def get_sub_catchments(
     if outcome == "failed":
         say = _data(job.get("sentence")) or "The sub-catchments could not be created."
     elif outcome == "timed_out":
-        say = "Still being created on cloud compute. Read again later."
+        say = f"Still being divided{_where(job)}. Read again later."
     result = {"outcome": outcome, "polls": polls, "elapsed_seconds": elapsed, **result, "rule": CONFIRM_RULE}
     if say:
         result["say_to_user"] = say
