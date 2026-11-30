@@ -183,7 +183,7 @@ async def finalize_terrain_upload(
 
     Needs a launch-level agent key (the import can start AWS Batch); a read or
     draft key gets 403 AGENT_LEVEL_INSUFFICIENT — the user creates a launch key
-    on the site's Agent keys page (/agents/).
+    on the site's Agents page (/agents/).
 
     Call this only after the presigned PUT returned 200. Creates the Terrain row
     (status `creating`) and queues the import chain — reproject to UTM, publish

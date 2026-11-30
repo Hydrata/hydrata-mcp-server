@@ -715,7 +715,7 @@ async def build_scenario(
 
     Needs a launch-level agent key (a build can start AWS Batch); a read or
     draft key gets 403 AGENT_LEVEL_INSUFFICIENT — the user creates a launch key
-    on the site's Agent keys page (/agents/).
+    on the site's Agents page (/agents/).
 
     Order of operations, so the number is shown before anything is spent:
 
