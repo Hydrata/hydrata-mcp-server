@@ -2,9 +2,8 @@
 
 delineate_catchments  - a line on the project's terrain makes a delineation and starts its job (returns at once, with
                         the estimate); with a delineation id it changes the two areas, the name or the start chainage
-                        of the agent's own unconfirmed delineation (a regroup, no new job) or starts its High resolution
-                        run. Over a fast screen, High resolution makes a COPY of the line ('<name> (high res)') and runs
-                        there; the fast screen stays for comparison (operator, 15-11-26).
+                        of the agent's own unconfirmed delineation (a regroup, no new job) or runs it again
+                        (run_again), at High resolution, on the line itself.
 get_delineation       - reads one, waiting for its job the way get_terrain_merge waits for a merge.
 use_catchments_as_boundary - a Closed (Reflective) model boundary round chosen catchments, with a short Transmissive
                         opening at each drainage point (decisions D14 = A, D15 = A).
@@ -13,11 +12,13 @@ adopt_catchments      - (epic 4445 W6.2) a CONFIRMED line's catchments published
 
 Every result carries the API's own field names (TASK-4397, 4398, 4410, 4417) and, beside each chainage written
 CH k+mmm, its distance in metres. Every warning comes back as its sentence. The tools never tick, apply or undo a
-diversion and never confirm: only a person does, in the browser (decision D13). What an agent makes is unreviewed
-until a person confirms it. There is no tool that deletes a delineation or edits its line.
+diversion and never confirm: only a person confirms, in the browser (decision D13). A diversion an agent ticks (through the
+API) waits until a person accepts it on the map (TASK-4590). What an agent makes is unreviewed until a person confirms it.
+There is no tool that deletes a delineation or edits its line.
 
-Words (operator, 15-11-26): the quick run (API mode 'quick') is the FAST SCREEN (low resolution), a first look; the full run
-(mode 'full') is HIGH RESOLUTION. A fast screen is a quick result that was coarsened; its ground profile is not given anywhere.
+Epic 4674 D10 (TASK-4689): there is one run, High resolution (the terrain's own resolution), always on the line itself: no
+mode to choose and no copy of a line. A line run before then may still show an old coarse result; the API labels it and says
+what to do (``shown_result.label``, ``fix_sentence``), and those words are relayed as the API gives them.
 """
 
 import json
@@ -34,28 +35,24 @@ from ._helpers import (
     _hand_back,
     _poll_until,
     _token_cap_spent,
+    _ui_origin,
 )
+from .client import HydrataAPIError
 from .terrain import _lon_lat_pairs
 
 LIVE_STATUSES = ("pending", "running")
 # What stays on the screen: the drawing data. The agent reads the ground itself with terrain_profile.
 OMITTED = "Profile, polygons and line vertices stay on the map. Use terrain_profile for the ground along a line."
-FAST_SCREEN = "fast screen (low resolution)"
 HIGH_RES = "high resolution"
-FAST_SCREEN_PROFILE = "Fast screen: no ground profile anywhere. Run High resolution to see it."
-FAST_SCREEN_CAVEAT = (
-    "Fast screen: a first look at low resolution. Say so and offer High resolution. It can still be the model boundary."
-)
-FAST_SCREEN_LUMPED = (
-    "A fast screen shows one catchment per section of the line, with no smaller catchments, diversion suggestions or "
-    "shared-water points: High resolution gives those."
-)
-SUGGESTIONS_NOTE = "Diversion suggestions are information only. Only a person ticks one, in the browser."
+LUMPED = "One catchment per section: no smaller catchments, diversion suggestions or shared-water points."
+NO_PROFILE = "No ground profile for this result."
+SUGGESTIONS_NOTE = "Diversion suggestions are information only. No tool ticks one: the person ticks it in the browser."
 BOUNDARY_RULE = (
     "Closed (Reflective) except a short Transmissive stretch at each included drainage point (5 working cells, 20 m "
     "minimum). The line itself is not open."
 )
-PERSON_ONLY = "Only a person can tick or check a diversion, or confirm a delineation."
+# TASK-4592: an agent's tick is made and waits for a person's Accept (TASK-4590), so this says nothing of ticking
+PERSON_ONLY = "Only a person checks a diversion or confirms a delineation, in the browser."
 # TASK-4545: a run on a confirmed line replaces the result a person confirmed (the Catchments pane's words before Run again)
 CONFIRMED_LAPSES = "This line is confirmed. Running it again lapses the confirmation."
 # TASK-4456 (epic 4445 W2.7): the terrain's drainage analysis, being prepared or out of date. The API's ``drainage_analysis``
@@ -183,7 +180,8 @@ def _ticks_text(doc: dict) -> str | None:
         parts.append(
             f"{len(remembered)} more tick{'' if len(remembered) == 1 else 's'} remembered, not applied at these settings"
         )
-    return "; ".join(parts) + f". {PERSON_ONLY} Give the user the link. It cannot be confirmed until they are checked."
+    # TASK-4589: a diversion to check is a warning; it never holds the confirm
+    return "; ".join(parts) + f". {PERSON_ONLY} Give the user the link. A diversion to check never holds the confirm."
 
 
 def _full_run_doc(job: dict) -> dict:
@@ -207,29 +205,21 @@ def _full_run_doc(job: dict) -> dict:
     return out
 
 
-def _is_fast_screen(shown) -> bool:
-    """The API's `fast_screen`; for an older API, a quick result that was coarsened (or does not say)."""
-    if not isinstance(shown, dict) or not shown:
-        return False
-    if "fast_screen" in shown:
-        return bool(shown.get("fast_screen"))
-    return (shown.get("mode") or "quick") == "quick" and shown.get("coarsened") is not False
+def _is_old(shown) -> bool:
+    """True for a coarse result a line kept from before epic 4674 D10 (the API's `old_fast_screen`)."""
+    return isinstance(shown, dict) and bool(shown.get("old_fast_screen"))
 
 
-def _kind(shown) -> str:
-    """'fast screen (low resolution)' or 'high resolution', for a sentence."""
-    return FAST_SCREEN if _is_fast_screen(shown) else HIGH_RES
+def _label(shown) -> str:
+    """The API's label of the result shown ('High resolution', or the old result's label), for a sentence."""
+    label = shown.get("label") if isinstance(shown, dict) else None
+    return label if isinstance(label, str) and label else HIGH_RES
 
 
-def _copied_from_text(line: dict) -> str | None:
-    """'High resolution copy of delineation 7 (<name>)...' for a copy, else None. The name is a person's words."""
-    source = line.get("derived_from") if isinstance(line, dict) else None
-    if not isinstance(source, dict) or source.get("id") is None:
-        return None
-    return (
-        f"High resolution copy of delineation {source.get('id')} ({_data(str(source.get('name')))}). "
-        "Its fast screen is kept."
-    )
+def _old_words(shown) -> str:
+    """The API's label of an old coarse result and what to do about it, to relay."""
+    fix = shown.get("fix_sentence")
+    return f"{_label(shown)}. {fix}" if isinstance(fix, str) and fix else f"{_label(shown)}."
 
 
 def _drainage_sentence(status) -> str | None:
@@ -253,7 +243,7 @@ SIDE_ARGUMENT_HELP = (
 )
 SIDES_NOT_AVAILABLE = (
     "No upstream-side sections: this result predates them. Run it again (delineate_catchments with this "
-    "delineation_id and mode)."
+    "delineation_id and run_again=True)."
 )
 
 
@@ -335,17 +325,17 @@ def _result(doc: dict) -> dict:
         "drainage_changed": doc.get("drainage_changed"),
         # epic 4445 W6.2: the line's adopted layer and whether the line has changed since (null: never adopted)
         "adopted_layer": _adopted_doc(doc.get("promoted_layer")),
+        # epic 4445 W11.3 (TASK-4485): what adopting now carries of the line's confirmed sub-catchments, and what it leaves
+        # out (a draft) as the API's sentence (null: the line has none)
+        "adopt_sub_catchments": doc.get("adopt_sub_catchments"),
         "omitted": OMITTED,
     }
     shown = doc.get("shown_result")
     if shown:
-        out["resolution"] = _kind(shown)
-        out["profile_available"] = not _is_fast_screen(shown)
-        if _is_fast_screen(shown):
-            out["omitted"] = f"{OMITTED} {FAST_SCREEN_PROFILE}"
-    source = line.get("derived_from")
-    if isinstance(source, dict) and source.get("id") is not None:
-        out["derived_from"] = {"id": source.get("id"), "name": _data(str(source.get("name")))}
+        out["resolution"] = _label(shown)
+        out["profile_available"] = shown.get("profile_available") is not False
+        if not out["profile_available"]:
+            out["omitted"] = f"{OMITTED} {NO_PROFILE}"
     out["warnings_in_words"] = [_with_fix(w) for w in out["warnings"] if w.get("sentence")]
     return out
 
@@ -369,15 +359,51 @@ def _adopt_words(value):
     return ADOPT_WORDS.get(value, value) if isinstance(value, str) else value
 
 
+def _member_doc(member) -> dict | None:
+    """One layer of an adopted group (TASK-4746): what it is, whether it is ready, and where its data downloads."""
+    if not isinstance(member, dict):
+        return None
+    url = member.get("download_url")
+    if isinstance(url, str) and url.startswith("/"):
+        url = f"{_ui_origin()}{url}"
+    return {
+        "kind": member.get("kind"),
+        "title": member.get("title"),
+        "type": member.get("type"),
+        "dataset": member.get("dataset"),
+        "alternate": member.get("alternate"),
+        "status": member.get("status"),
+        "visible_by_default": member.get("visible"),
+        "download_url": url,
+        "error": member.get("error"),
+    }
+
+
 def _adopted_doc(layer) -> dict | None:
-    """The API's adopted layer, with the names a person typed wrapped as data."""
+    """The API's adopted layer, with the names a person typed wrapped as data. TASK-4746 (epic 4674 W6.5): an adopted
+    entry is a group of layers; ``members`` lists them, top of the map's group first (``status`` 'ready', 'making' while
+    the worker makes the streams and the analysis rasters, 'failed' with its ``error``, 'missing' when its dataset was deleted:
+    adopting again makes it)."""
     if not isinstance(layer, dict):
         return None
     out = _adopt_words(layer)
     for key in ("title", "line_name", "made_by"):
         if out.get(key) is not None:
             out[key] = _data(str(out[key]))
+    if isinstance(layer.get("members"), list):
+        out["members"] = [m for m in (_member_doc(x) for x in layer["members"]) if m]
     return out
+
+
+def _members_words(layer) -> str:
+    """'14 layers (7 being made).': how many layers the group holds, and how many are still being made or failed."""
+    members = layer.get("members") if isinstance(layer, dict) else None
+    if not isinstance(members, list) or len(members) < 2:
+        return ""
+    making = sum(1 for m in members if isinstance(m, dict) and m.get("status") == "making")
+    failed = sum(1 for m in members if isinstance(m, dict) and m.get("status") == "failed")
+    extra = ([f"{making} being made"] if making else []) + ([f"{failed} failed"] if failed else [])
+    return f" {len(members)} layers" + (f" ({', '.join(extra)})." if extra else ".")
 
 
 def _adopted_words(layer) -> str | None:
@@ -387,6 +413,7 @@ def _adopted_words(layer) -> str | None:
         return None
     who = "an agent" if layer.get("made_by_agent") else layer.get("made_by")
     text = f"Adopted as layer {layer.get('title')} ({layer.get('alternate')}) by {who} on {layer.get('made_at')}."
+    text += _members_words(layer)
     if layer.get("layer_exists") is False:
         text += " Layer deleted since; adopt_catchments remakes it."
     fixes = layer.get("fix_sentences") or []
@@ -406,9 +433,23 @@ def _who(doc: dict) -> str:
     d = doc.get("delineation") or {}
     if d.get("confirmed"):
         return f"Confirmed by {_data(str(d.get('confirmed_by')))} on {d.get('confirmed_at')}."
+    lapse = _lapse_sentence(doc)
     if d.get("agent_authored"):
+        if lapse:  # a person confirmed the agent's line and a change lapsed it: say why (said only here)
+            return f"Made by an agent. Not confirmed. {lapse} Only a person confirms it again, in the browser."
         return "Made by an agent, unreviewed. Only a person confirms it, in the browser."
+    if lapse:
+        return f"Made by {_data(str(d.get('created_by')))}. Not confirmed. {lapse} Only a person confirms it again, in the browser."
     return f"Made by {_data(str(d.get('created_by')))}. Not confirmed."
+
+
+def _lapse_sentence(doc: dict) -> str | None:
+    """Epic 4445 W12.5 (TASK-4579, TASK-4598): why a person's confirmation lapsed, the API's sentence (a person's diversion
+    tick keeps it; a re-run, a new terrain, a moved line, a Minimum catchment area or side change, or diversions to check
+    again lapse it). The API keeps it (``delineation.confirmation_lapsed``) until a person confirms again; else None."""
+    lapse = (doc.get("delineation") or {}).get("confirmation_lapsed")
+    sentence = lapse.get("sentence") if isinstance(lapse, dict) else None
+    return sentence if isinstance(sentence, str) and sentence else None
 
 
 def _read_words(doc: dict, result: dict, ticks: str | None = None) -> list[str]:
@@ -421,27 +462,30 @@ def _read_words(doc: dict, result: dict, ticks: str | None = None) -> list[str]:
         # every suggestion listed; the API's tally.suggested counts only the shallow ones (a drain 2 m deep or less)
         suggested = len(doc.get("suggestions") or [])
         shallow = tally.get("suggested", 0) or 0
-        kind = _kind(shown)
+        kind = _label(shown)
         parts.append(
             f"Delineation {line.get('id')} ({_data(str(line.get('name')))}): {count} catchment{'' if count == 1 else 's'}, "
             f"{tally.get('total_area_ha', 0):.1f} ha. {diverted} diversion{'' if diverted == 1 else 's'} applied, "
             f"{suggested} suggested, {shallow} with a drain 2 m deep or less. {kind[0].upper()}{kind[1:]} at "
             f"{_m(shown.get('working_resolution_m'))} m on a {_m(shown.get('terrain_resolution_m'))} m terrain."
         )
-        if _is_fast_screen(shown):
-            parts.append(f"{FAST_SCREEN_CAVEAT} {FAST_SCREEN_PROFILE}")
+        if _is_old(shown) and shown.get("fix_sentence"):
+            parts.append(str(shown["fix_sentence"]))  # the lead already says its label
         if shown.get("lumped"):
-            parts.append(FAST_SCREEN_LUMPED)
+            parts.append(LUMPED)
     sides = _sides_words(doc)
     if sides:
         parts.append(sides)
-    copied = _copied_from_text(line)
-    if copied:
-        parts.append(copied)
     parts.append(_who(doc))
     adopted = _adopted_words(result.get("adopted_layer"))
     if adopted:
         parts.append(adopted)
+    left_out = (result.get("adopt_sub_catchments") or {}).get("left_out_sentence")
+    if left_out:
+        parts.append(f"Adopting: {left_out}")
+    not_taken_in = (result.get("adopt_sub_catchments") or {}).get("diversions_changed_sentence")
+    if not_taken_in:
+        parts.append(f"Adopting: {not_taken_in}")
     if ticks:
         parts.append(ticks)
     words = result["warnings_in_words"]
@@ -456,23 +500,31 @@ def _read_words(doc: dict, result: dict, ticks: str | None = None) -> list[str]:
         lost = (replaced.get("not_carried_over") or {}).get("catchments") or []
         if lost:
             parts.append(f"New high resolution result. {len(lost)} earlier catchment(s) have no match.")
-        if replaced.get("confirmation_lapsed"):
+        if replaced.get("confirmation_lapsed") and not _lapse_sentence(doc):  # the stored reason is said in _who
             parts.append("Confirmation lapsed. A person must confirm again.")
     return parts
 
 
-MODE_WORDS = {"quick": "Fast screen (mode 'quick', low resolution)", "full": "High resolution (mode 'full')"}
+RUN_WORDS = "High resolution"
 
 
 def _estimate_words(estimate: dict) -> str:
     out = []
-    for mode in ("quick", "full"):
-        e = estimate.get(mode) or {}
+    for e in (estimate.get("full") or {},):
         low = (e.get("expected_seconds") or {}).get("low")
         high = (e.get("expected_seconds") or {}).get("high")
         where = "AWS Batch" if e.get("runs_on") == "batch" else "the web server"
+        if e.get("drainage_analysis_first"):
+            # TASK-4559: the run waits for the terrain's drainage analysis first (the range already holds the wait), as
+            # the Catchments footer says
+            wait = e.get("drainage_analysis_seconds") or {}
+            first = "AWS Batch" if e.get("drainage_analysis_runs_on") == "batch" else "the web server"
+            where += (
+                f", after the drainage analysis (prepared first on {first}, "
+                f"{_duration(wait.get('low'))} to {_duration(wait.get('high'))})"
+            )
         text = (
-            f"{MODE_WORDS[mode]}: {e.get('cells'):,} cells at {_m(e.get('working_resolution_m'))} m on {where}, "
+            f"{RUN_WORDS}: {e.get('cells'):,} cells at {_m(e.get('working_resolution_m'))} m on {where}, "
             f"{_duration(low)} to {_duration(high)}"
             f"{', can take hours' if e.get('can_take_hours') else ''}"
         )
@@ -481,21 +533,24 @@ def _estimate_words(estimate: dict) -> str:
         text += "."
         if not e.get("can_run"):
             reason = str(e.get("cannot_run_reason") or "").strip()
-            text += f" The {MODE_WORDS[mode]} run CANNOT run here: {reason}{'' if reason.endswith('.') else '.'}"
+            text += f" It CANNOT run here: {reason}{'' if reason.endswith('.') else '.'}"
         out.append(text)
         drainage = _drainage_sentence(e.get("drainage_analysis"))
         if drainage:
-            out.append(f"{MODE_WORDS[mode]}: {drainage}")
-    note = (estimate.get("quick") or {}).get("note")
-    copy = (
-        " High resolution runs on a copy, '<name> (high res)'. The fast screen stays."
-        if estimate.get("full_makes_copy")
-        else ""
-    )
-    return "Estimate (a range). " + " ".join(out) + (f" {note}" if note else "") + copy
+            out.append(drainage)
+    return "Estimate (a range). " + " ".join(out)
 
 
-def _refused(body, status: int, what: str, project_id=None, asked_id=None) -> dict:
+# What to ask the person after a refusal: by default, to change a person's or a confirmed delineation in the browser.
+# TASK-4730: a second line on a project with "More than one line" off is not about any delineation; the person turns the
+# switch on (an agent may not: only a person changes the project's lines).
+NEXT_STEP = {
+    "ONE_LINE_PER_PROJECT": 'Ask the user to turn "More than one line" on in the browser (Catchments) if they want another line.',
+}
+DEFAULT_NEXT_STEP = "For a person's or a confirmed delineation, ask the user to change it in the browser."
+
+
+def _refused(body, status: int, what: str) -> dict:
     reply = body if isinstance(body, dict) else {"response": body}
     sentence = _with_fix(reply) or reply.get("error") or reply.get("error_code") or f"HTTP {status}"
     out = {
@@ -503,31 +558,16 @@ def _refused(body, status: int, what: str, project_id=None, asked_id=None) -> di
         "http_status": status,
         "error_code": reply.get("error_code"),
         "hydrata_reply": reply,
-        "say_to_user": (
-            f"Refused {what}: {sentence} Nothing changed. For a person's or a confirmed delineation, ask the user to "
-            "change it in the browser."
-        ),
+        "say_to_user": f"Refused {what}: {sentence} Nothing changed. {NEXT_STEP.get(reply.get('error_code'), DEFAULT_NEXT_STEP)}",
     }
-    running = reply.get("delineation_id")
-    if running is not None and running != asked_id:
-        # a High resolution copy of this line is already running: follow it rather than starting another
-        out["delineation_id"] = running
-        out["next_step"] = (
-            f"Read the running copy with get_delineation(project_id={project_id}, delineation_id={running})."
-        )
-        out["say_to_user"] = (
-            f"Refused {what}: {sentence} Nothing changed. Follow delineation {running} with get_delineation."
-        )
     return out
 
 
 def _estimate_summary(estimate: dict) -> dict:
+    e = estimate.get("full") or {}
     return {
-        m: {
-            **{k: (estimate.get(m) or {}).get(k) for k in ("cells", "runs_on", "can_run", "expected_seconds")},
-            "drainage_analysis": ((estimate.get(m) or {}).get("drainage_analysis") or {}).get("state"),
-        }
-        for m in ("quick", "full")
+        **{k: e.get(k) for k in ("cells", "runs_on", "can_run", "expected_seconds")},
+        "drainage_analysis": (e.get("drainage_analysis") or {}).get("state"),
     }
 
 
@@ -541,8 +581,7 @@ async def delineate_catchments(
         int | None,
         "Omit to make a NEW delineation. Give the id of YOUR OWN unconfirmed delineation to change its name, "
         "start_chainage_m, min_area_ha or max_divert_area_ha (the result is regrouped, no new job) or, with "
-        "mode='full', to start High resolution (on a copy of the line when its result is a fast screen). A "
-        "delineation a person made or confirmed is refused.",
+        "run_again=True, to run it again. A delineation a person made or confirmed is refused.",
     ] = None,
     line: Annotated[
         list[list[float]] | None,
@@ -565,16 +604,11 @@ async def delineate_catchments(
     terrain_id: Annotated[
         int | None, "A new delineation's terrain (default: the project's newest ready terrain)"
     ] = None,
-    mode: Annotated[
-        Literal["quick", "full"] | None,
-        "'quick' (the default for a new delineation) is the FAST SCREEN: low resolution, coarsened to the web "
-        "server's limit, seconds to a couple of minutes; a first look. 'full' is HIGH RESOLUTION: the terrain's own "
-        "resolution, on AWS Batch, can take many hours (up to about 24), and the person can close the map. Do the "
-        "fast screen first and offer High resolution with its estimate. With delineation_id, 'full' starts High "
-        "resolution: over a fast screen it makes a COPY of the line, '<name> (high res)', and runs there (the fast "
-        "screen stays, for comparison; read the copy's delineation_id with get_delineation); 'quick' runs the fast "
-        "screen again.",
-    ] = None,
+    run_again: Annotated[
+        bool,
+        "With delineation_id: run the line again (after a failure, on a newer terrain, or over an old result). Its "
+        "result replaces the one shown, on the line itself.",
+    ] = False,
     side: Annotated[Literal["left", "right", "automatic"] | None, SIDE_ARGUMENT_HELP] = None,
     estimate_only: Annotated[
         bool,
@@ -593,8 +627,8 @@ async def delineate_catchments(
     A NEW delineation starts a job and returns AT ONCE with `delineation_id`, `ui_url` (the map on this line's
     Catchments pane) and the `estimate` (cells, resolution, where it runs, expected time range); follow it with
     get_delineation. It never waits on a run. Nothing is confirmed: what you make is unreviewed until a person
-    confirms it in the browser. Only a person ticks a diversion or confirms; no tool does, and there is no tool
-    that deletes a delineation or moves its line.
+    confirms it in the browser. No tool ticks a diversion or confirms; only a person confirms. A diversion an agent
+    ticks waits until a person accepts it on the map. There is no tool that deletes a delineation or moves its line.
 
     The line has an upstream side for each section (`side`): Hydrata adopts the side most ground arrives from unless
     you pass one, and ground on a section's downstream side is left out (one sentence says how much). Every reply with a
@@ -603,9 +637,11 @@ async def delineate_catchments(
     With `delineation_id`: changing the name, start chainage, either area or the side regroups the stored result without
     repeating the terrain step (no new job). A person's diversion ticks survive the change: they are re-applied and
     marked check again until a person checks them; say so. A delineation a person made or confirmed is refused in
-    words. `mode='full'` starts High resolution: when the line's result is a fast screen (low resolution), Hydrata
-    makes a COPY of the line, '<name> (high res)', and runs there, so the two can be compared; the result then names
-    the copy's `delineation_id` (`created_copy` true): read THAT one with get_delineation.
+    words. `run_again=True` runs the line again; its result replaces the one shown.
+
+    Every run is High resolution, at the terrain's own resolution, on the line itself. A big terrain runs on AWS Batch
+    and can take many hours; the person can close the map. Say the estimate first (`estimate_only`). A project has one
+    line unless the person turns "More than one line" on in the browser: a second line is refused in words.
     """
     clean_sources = _clean_sources(sources)
     method = authored_method.strip() if isinstance(authored_method, str) else ""
@@ -621,7 +657,7 @@ async def delineate_catchments(
             min_area_ha,
             max_divert_area_ha,
             terrain_id,
-            mode,
+            run_again,
             estimate_only,
             method,
             clean_sources,
@@ -637,8 +673,7 @@ async def delineate_catchments(
             result,
             project_id,
             {"estimate": _estimate_summary(estimate), "terrain_id": estimate.get("terrain_id")},
-            _estimate_words(estimate)
-            + " Nothing was run. Offer the fast screen first; then offer High resolution with this estimate.",
+            _estimate_words(estimate) + " Nothing was run.",
             panel="catchments",
         )
         return json.dumps(result, indent=2)
@@ -650,30 +685,23 @@ async def delineate_catchments(
     pairs = _lon_lat_pairs(line, "line", 2)
     if len({tuple(p) for p in pairs}) < 2:
         raise ToolError("line has no length: give two different [lon, lat] points. Nothing was sent.")
-    chosen = mode or "quick"
-
     estimate = await client.get(
         f"{base}estimate/", params={"terrain_id": terrain_id} if terrain_id is not None else None
     )
-    this = estimate.get(chosen) or {}
+    this = estimate.get("full") or {}
     if not this.get("can_run", True):
         result = {"outcome": "cannot_run", "estimate": estimate}
         sentence = this.get("cannot_run_reason") or "This run cannot start on this site."
         await _hand_back(
             result,
             project_id,
-            {"mode": chosen, "estimate": _estimate_summary(estimate)},
-            f"{MODE_WORDS[chosen]} cannot start. No delineation was made: {sentence} "
-            + (
-                "Do the fast screen instead (mode='quick'): " + _estimate_words(estimate)
-                if chosen == "full" and (estimate.get("quick") or {}).get("can_run")
-                else ""
-            ),
+            {"estimate": _estimate_summary(estimate)},
+            f"{RUN_WORDS} cannot start. No delineation was made: {sentence}",
             panel="catchments",
         )
         return json.dumps(result, indent=2)
 
-    payload: dict = {"geometry": {"type": "LineString", "coordinates": pairs}, "name": name.strip(), "mode": chosen}
+    payload: dict = {"geometry": {"type": "LineString", "coordinates": pairs}, "name": name.strip()}
     for key, value in (
         ("start_chainage_m", start_chainage_m),
         ("min_area_ha", min_area_ha),
@@ -700,7 +728,6 @@ async def delineate_catchments(
         "outcome": "started",
         "http_status": status,
         "delineation_id": new_id,
-        "mode": chosen,
         "line": body.get("line"),
         "delineation": body.get("delineation"),
         "job": job,
@@ -709,7 +736,7 @@ async def delineate_catchments(
     }
     where = "AWS Batch" if job.get("runs_on") == "batch" else "the web server"
     say = (
-        f"{MODE_WORDS[chosen]} delineation '{_data(name.strip())}' (id {new_id}) started on {where}. "
+        f"{RUN_WORDS} delineation '{_data(name.strip())}' (id {new_id}) started on {where}. "
         "Made by an agent, unreviewed: only a person confirms it. " + _estimate_words(estimate)
     )
     say += (
@@ -717,19 +744,13 @@ async def delineate_catchments(
         if side in ("left", "right")
         else " Upstream side: automatic. The result names the side per section."
     )
-    if chosen == "full":
-        say += " High resolution can take many hours. No fast screen is made. The person can close the map."
-    else:
-        say += (
-            " The fast screen takes seconds to minutes. It is a first look: offer High resolution before the person "
-            "relies on it."
-        )
+    if this.get("can_take_hours"):
+        say += " It can take many hours. The person can close the map."
     await _hand_back(
         result,
         project_id,
         {
             "delineation_id": new_id,
-            "mode": chosen,
             "runs_on": job.get("runs_on"),
             "estimate": _estimate_summary(estimate),
         },
@@ -749,7 +770,7 @@ async def _change(
     min_area_ha,
     max_divert_area_ha,
     terrain_id,
-    mode,
+    run_again,
     estimate_only,
     method,
     clean_sources,
@@ -786,10 +807,10 @@ async def _change(
     ):
         if value is not None:
             changes[key] = value
-    if not changes and mode is None:
+    if not changes and not run_again:
         raise ToolError(
-            "Nothing to change: give a name, start_chainage_m, min_area_ha, max_divert_area_ha or side, or mode='full' "
-            "to start the full run. Nothing was sent."
+            "Nothing to change: give a name, start_chainage_m, min_area_ha, max_divert_area_ha or side, or "
+            "run_again=True to run the line again. Nothing was sent."
         )
     doc = None
     if changes:
@@ -815,14 +836,12 @@ async def _change(
         doc = body
     estimate = None
     run_job = None
-    copy_id = None
-    read_id = delineation_id
-    if mode is not None:
-        body, status = await client.post(f"{base}run/", json={"mode": mode}, raise_for_status=False)
+    if run_again:
+        body, status = await client.post(f"{base}run/", json={}, raise_for_status=False)
         if status >= 500:
             raise ToolError(f"Hydrata API returned {status} for POST {base}run/: {str(body)[:300]}")
         if status >= 400:
-            result = _refused(body, status, f"the {MODE_WORDS[mode]} run", project_id, delineation_id)
+            result = _refused(body, status, "the run")
             say = result.pop("say_to_user")
             if status == 403:
                 # the person is sent to the browser to run it: when the line is confirmed, tell them what that costs
@@ -840,12 +859,8 @@ async def _change(
             )
             return json.dumps(result, indent=2)
         run_job = body.get("job") or {}
-        if body.get("created_copy") and body.get("delineation_id") not in (None, delineation_id):
-            # High resolution over a fast screen: Hydrata made a copy of the line and runs there; the fast screen is untouched
-            copy_id = read_id = body.get("delineation_id")
-        read_base = f"/projects/{project_id}/delineations/{read_id}/"
-        doc = await client.get(read_base)
-        estimate = await client.get(f"{read_base}estimate/")
+        doc = await client.get(base)
+        estimate = await client.get(f"{base}estimate/")
     result = _result(doc)
     ticks = _ticks_text(doc) if changes else None
     parts = []
@@ -857,50 +872,29 @@ async def _change(
             + ", ".join(f"{k} to {_data(str(v)) if k == 'name' else v}" for k, v in changes.items())
             + ": regrouped without a new run."
         )
-    if mode is not None:
+    if run_again:
         result["estimate"] = estimate
         result["http_status"] = 202
-        result["created_copy"] = copy_id is not None
-        if copy_id is not None:
-            result["delineation_id"] = copy_id
-            result["source_delineation_id"] = delineation_id
-            copy_name = _data(str((doc.get("line") or {}).get("name")))
-            parts.append(
-                f"High resolution runs on a copy, {copy_name} (delineation {copy_id}). The fast screen (delineation "
-                f"{delineation_id}) stays. Read delineation {copy_id} from now on."
-            )
         live = (run_job or {}).get("status") in LIVE_STATUSES
         if live:
             result["outcome"] = "started"
             result["next_step"] = (
                 f"High resolution can take many hours: do not wait on it. Tell the person, and read again later with "
-                f"get_delineation(project_id={project_id}, delineation_id={read_id})."
-                if mode == "full"
-                else f"Call get_delineation(project_id={project_id}, delineation_id={read_id}) until it is ready."
+                f"get_delineation(project_id={project_id}, delineation_id={delineation_id})."
             )
-            if mode == "full":
-                where = "AWS Batch" if (run_job or {}).get("runs_on") == "batch" else "the web server"
-                parts.append(
-                    f"High resolution started on {where}. It can take up to about 24 h. The person can close the map."
-                    + ("" if copy_id is not None else " The result shown stays usable until the new one replaces it.")
-                    + " "
-                    + _estimate_words(estimate)
-                )
-            else:
-                parts.append("Fast screen running again.")
-            # the run's own answer holds the line as it stood when the run started; a copy leaves its source confirmed
-            if copy_id is None and (body.get("delineation") or {}).get("confirmed"):
+            where = "AWS Batch" if (run_job or {}).get("runs_on") == "batch" else "the web server"
+            parts.append(
+                f"High resolution started on {where}. It can take up to about 24 h. The person can close the map. "
+                "The result shown stays usable until the new one replaces it. " + _estimate_words(estimate)
+            )
+            # the run's own answer holds the line as it stood when the run started
+            if (body.get("delineation") or {}).get("confirmed"):
                 result["confirmation_lapses"] = True
                 parts.append(CONFIRMED_LAPSES)
         else:
             result["outcome"] = "cannot_run"
             parts.append(
-                f"{MODE_WORDS[mode]} did not start: {(run_job or {}).get('error') or 'Hydrata gave no reason.'} "
-                + (
-                    f"Copy {copy_id} has no result. Fast screen {delineation_id} is unchanged."
-                    if copy_id is not None
-                    else "Result unchanged."
-                )
+                f"{RUN_WORDS} did not start: {(run_job or {}).get('error') or 'Hydrata gave no reason.'} Result unchanged."
             )
     parts.extend(_read_words(doc, result, ticks))
     drainage = _drainage_sentence(doc.get("drainage_analysis"))
@@ -910,8 +904,7 @@ async def _change(
         result,
         project_id,
         {
-            "delineation_id": read_id,
-            **({"created_copy": True, "source_delineation_id": delineation_id} if copy_id is not None else {}),
+            "delineation_id": delineation_id,
             "outcome": result["outcome"],
             "catchments": (doc.get("tally") or {}).get("catchments"),
             "total_area_ha": (doc.get("tally") or {}).get("total_area_ha"),
@@ -920,7 +913,7 @@ async def _change(
         },
         " ".join(parts),
         panel="catchments",
-        line=read_id,
+        line=delineation_id,
     )
     return json.dumps(result, indent=2)
 
@@ -943,7 +936,7 @@ async def get_delineation(
         "False (default): a result already shown is returned as `ready` at once even while a High resolution run "
         "goes over it (a high resolution line run again), with that run's progress in `full_run`. True: also wait "
         "(bounded) for it; a `timed_out` read is normal, since it can take many hours: read again later, do not wait "
-        "in a loop. (High resolution over a fast screen runs on a COPY of the line: read the copy's own id.)",
+        "in a loop.",
     ] = False,
 ) -> str:
     """Read a delineation and wait for its job, the way get_terrain_merge waits for a merge.
@@ -952,11 +945,12 @@ async def get_delineation(
     result: the catchment names, each chainage as CH k+mmm with `distance_m` beside it, areas (saying when one is a
     lower bound), `arrives_ha`, the arrival point, diversion suggestions (information only), the diversions a person
     applied and any marked check again, every warning as its sentence, which neighbours share water, how it was made and
-    whether a person confirmed it, the working and terrain resolution and the tally. `timed_out` is normal: call again;
-    it never starts a second job. `resolution` says plainly whether the result is a 'fast screen (low resolution)' (a
-    first look: say so, and offer High resolution before the person relies on it; its profile is not available) or
-    'high resolution'; `shown_result` carries the API's fields (mode quick or full, fast_screen, label). A High
-    resolution copy of a line says which line it came from (`derived_from`). `full_run` reports a High resolution run's
+    whether a person confirmed it (a person's diversion tick keeps a confirmation; when a change to the catchments lapsed
+    it, `delineation.confirmation_lapsed` says why until a person confirms again), the working and terrain resolution and
+    the tally. `timed_out` is normal: call again;
+    it never starts a second job. `resolution` is the API's label of the result shown ('High resolution'; an old
+    result made before every run was High resolution carries its own label and what to do, to relay). `full_run` reports a
+    High resolution run's
     progress, elapsed time, expected finish, where it runs and whether it was handed to Batch. `drainage_analysis` says
     whether the terrain's drainage analysis is being prepared (the run waits for it) or out of date (the next run works it
     out again), with the sentence to relay. Read-only.
@@ -999,12 +993,12 @@ async def get_delineation(
     if outcome == "error":
         sentence = job.get("error") or ("Run cancelled." if status == "cancelled" else "Nothing has run yet.")
         parts.append(
-            f"Run did not finish: {sentence} Tell the user. delineate_catchments with this delineation_id and mode runs "
-            "it again."
+            f"Run did not finish: {sentence} Tell the user. delineate_catchments with this delineation_id and "
+            "run_again=True runs it again."
         )
     elif not shown:
         parts.append(
-            f"{'High resolution' if full_job else 'Fast screen'}: {job.get('progress', 0):.0f}% processed. "
+            f"{RUN_WORDS}: {job.get('progress', 0):.0f}% processed. "
             f"{_duration(job.get('elapsed_s'))} ({phase}). Read again with get_delineation."
         )
     if shown:
@@ -1022,13 +1016,13 @@ async def get_delineation(
                     else ", no finish time yet"
                 )
                 + (", moved from the web server to Batch" if full_run.get("handed_over") else "")
-                + f". The result shown ({_kind(shown)}) stays usable; the new one keeps ids, names and diversions. "
+                + f". The result shown ({_label(shown)}) stays usable; the new one keeps ids, names and diversions. "
                 "Do not wait in a loop: tell the person and read again later."
             )
         else:
             parts.append(
                 f"High resolution did not finish: {full_run.get('error') or 'Run cancelled.'} The result shown "
-                f"({_kind(shown)}) is unchanged."
+                f"({_label(shown)}) is unchanged."
             )
     drainage = _drainage_sentence(doc.get("drainage_analysis"))
     if drainage:
@@ -1057,7 +1051,7 @@ async def get_delineation(
         "warnings": len(result["warnings"]),
         "diversions_to_check": doc.get("diversions_to_check") or 0,
         "shown_result": (shown or {}).get("mode"),
-        "resolution": _kind(shown) if shown else None,
+        "resolution": _label(shown) if shown else None,
         "drainage_analysis": (doc.get("drainage_analysis") or {}).get("state"),
     }
     await _hand_back(result, project_id, summary, " ".join(parts), panel="catchments", line=delineation_id)
@@ -1185,10 +1179,15 @@ async def use_catchments_as_boundary(
         f"update_scenario(boundary={boundary.get('id')}), then give the user the link."
     )
     parts = [say]
+    # TASK-4590 (epic 4445 W12.6): an agent's boundary is an agent-built feature, waiting for the person's one click
+    if isinstance(made.get("waiting_sentence"), str) and made["waiting_sentence"]:
+        parts.append(
+            "Tell the person: " + made["waiting_sentence"] + " They accept it under Apply, in the Catchments panel."
+        )
     if notes:
         parts.append("Tell the person: " + " ".join(notes))
-    if _is_fast_screen(doc.get("shown_result")):
-        parts.append("From a fast screen: tell the person a High resolution run may move the boundary.")
+    if _is_old(doc.get("shown_result")):
+        parts.append(f"From an old coarse result ({_old_words(doc['shown_result'])}): a run may move the boundary.")
     ticks = _ticks_text(doc)
     if ticks:
         parts.append(ticks)
@@ -1220,8 +1219,11 @@ async def use_catchments_as_boundary(
 # ---------------------------------------------------------------------------
 ADOPT_RULE = (
     "An adopted layer is a snapshot of a CONFIRMED line's catchments (name, chainage, area, where each drains) and the "
-    "line itself, drawn as the Catchments panel drew them. It does not follow later changes; adopting again replaces "
-    "its contents. Only a person confirms a line. A layer an agent adopts is unreviewed until a person adopts it again."
+    "line itself, drawn as the Catchments panel drew them. It is a group of layers (`members`): catchment shading and "
+    "boundaries apart, the line, sub-catchment shading and boundaries, reaches, nodes, the streams from 1 ha and six "
+    "drainage-analysis rasters clipped to the catchments (hidden on the map at first); the streams and rasters are made "
+    "on a worker a few minutes after adopting. It does not follow later changes; adopting again replaces every layer. "
+    "Only a person confirms a line. A layer an agent adopts is unreviewed until a person accepts it on the map."
 )
 
 
@@ -1268,7 +1270,7 @@ async def adopt_catchments(
                 f"Adoption refused: {reply.get('detail')} Ask the user to check and confirm the line in the browser "
                 "(the link), then adopt."
             )
-        elif code == "PROMOTED_ALREADY":
+        elif ADOPT_WORDS.get(code, code) == "ADOPTED_ALREADY":  # TASK-4587: the API's code since W12.5, or its old one
             layer = _adopted_doc(reply.get("promoted_layer"))
             result["adopted_layer"] = layer
             changed = bool(layer and layer.get("line_changed_since"))
@@ -1280,7 +1282,9 @@ async def adopt_catchments(
         else:
             say = result.pop("say_to_user")
         result.pop("say_to_user", None)
-        await _hand_back(result, project_id, {"http_status": status, "error_code": code}, say, **links)
+        # the summary carries the adopt word too (Walk 3 finding E: it relayed 'PROMOTED_ALREADY')
+        summary = {"http_status": status, "error_code": ADOPT_WORDS.get(code, code)}
+        await _hand_back(result, project_id, summary, say, **links)
         return json.dumps(result, indent=2)
     layer = _adopted_doc(reply.get("promoted_layer")) or {}
     replaced = bool(reply.get("replaced"))
@@ -1292,6 +1296,10 @@ async def adopt_catchments(
         "method": reply.get("method"),
         "vertices_before": reply.get("vertices_before"),
         "vertices_after": reply.get("vertices_after"),
+        # TASK-4485: what of the line's sub-catchments the entry leaves out (a draft), the API's sentence, or null
+        "left_out_sentence": reply.get("left_out_sentence"),
+        # TASK-4603: the layer follows the sub-catchments' own diversions; set when a step-2 diversion is not taken in yet
+        "diversions_changed_sentence": reply.get("diversions_changed_sentence"),
         "rule": ADOPT_RULE,
     }
     what = "replaced the contents of" if replaced else "made"
@@ -1300,6 +1308,23 @@ async def adopt_catchments(
         f"catchments of delineation {delineation_id}. It is on the map in "
         f"{layer.get('map_group') or 'Adopted catchments'}. It is a snapshot: it does not follow later changes."
     )
+    # TASK-4746: the group's layers, and what the worker is still making
+    say += _members_words(layer)
+    if layer.get("making"):
+        say += (
+            " The streams and analysis rasters join the map when ready (a few minutes); read get_delineation for them."
+        )
+    carried = layer.get("sub_catchments") if isinstance(layer.get("sub_catchments"), dict) else None
+    if carried:
+        say += (
+            f" It carries version {carried.get('version')} of the sub-catchments, as confirmed: "
+            f"{carried.get('sub_catchments')} sub-catchments, {carried.get('nodes')} nodes and {carried.get('reaches')} "
+            "reaches."
+        )
+    if reply.get("left_out_sentence"):
+        say += f" {reply.get('left_out_sentence')}"
+    if reply.get("diversions_changed_sentence"):
+        say += f" {reply.get('diversions_changed_sentence')}"
     if layer.get("unreviewed"):
         say += " It is unreviewed until you adopt it again yourself."
     summary = {
@@ -1447,4 +1472,177 @@ async def propose_drainage_correction(
         )
     summary = {"proposal_id": proposal.get("id"), "kind": kind, "status": result["status"]}
     await _hand_back(result, project_id, summary, say, **links)
+    return json.dumps(result, indent=2)
+
+
+# ---------------------------------------------------------------------------
+# get_stream_corridor (epic 4445 W12.2, TASK-4489; replaces TASK-4044): the streams of a terrain at a threshold the agent
+# chooses, and the corridor round them, read from the terrain's KEPT drainage analysis. It starts nothing: no line run, no
+# drainage analysis job, no conditioning, and it writes nothing.
+# ---------------------------------------------------------------------------
+STREAMS_LISTED = 20
+CORRIDOR_NO_ANALYSIS_STEP = (
+    "This terrain has no kept drainage analysis yet. A line run on it (delineate_catchments) makes one: ask the user "
+    "before you start one, then read the streams again."
+)
+
+
+def _corridor_refusal(exc: HydrataAPIError) -> dict:
+    """The API's refusal (a 400 or 409 whose body carries ``detail``), as a result the agent relays."""
+    text = str(exc)
+    body: dict = {}
+    if " — " in text:
+        try:
+            parsed = json.loads(text.split(" — ", 1)[1])
+            body = parsed if isinstance(parsed, dict) else {}
+        except ValueError:
+            body = {}
+    detail = body.get("detail") or text
+    return {
+        "outcome": "refused",
+        "http_status": exc.status,
+        "error_code": body.get("error_code") or exc.code,
+        "detail": detail,
+        "ran_anything": False,
+    }
+
+
+@_tool("get_stream_corridor")
+async def get_stream_corridor(
+    project_id: Annotated[int, "The project ID"],
+    terrain_id: Annotated[int, "The terrain whose streams to read (a delineation's `line.terrain_id`, or get_terrain)"],
+    threshold_ha: Annotated[
+        float,
+        "Where a stream starts: the drainage area in hectares that must drain through a cell for it to be a stream "
+        "(0.1 to 1,000,000). Larger keeps only the bigger streams. Choose it with the user for what the model needs.",
+    ],
+    half_width_m: Annotated[
+        float,
+        "How far the corridor reaches each side of a stream, in metres (0 to 1000; default 40). 0 gives the streams "
+        "with no corridor.",
+    ] = 40.0,
+    delineation_id: Annotated[
+        int | None,
+        "Keep the streams inside this line's catchments (a line on this terrain). Or give bbox; leave both out for the "
+        "whole terrain.",
+    ] = None,
+    bbox: Annotated[
+        list[float] | None,
+        "Keep the streams inside this box: [west, south, east, north] in degrees (lon/lat).",
+    ] = None,
+    include_stream_lines: Annotated[
+        bool,
+        "False (default): each stream as its drainage area and length only. True: with its line in lon/lat too.",
+    ] = False,
+) -> str:
+    """Read the streams of a terrain and the corridor round them, from the terrain's kept drainage analysis.
+
+    A stream is where at least `threshold_ha` of ground drains through. The corridor is the streams widened by
+    `half_width_m` each side: a polygon to write as a mesh_region (write_input_layer) so the mesh is finer along the
+    streams. Use it instead of working streams out yourself, and pass its `authored_method` when you write the corridor.
+    Ask the user for the mesh region's resolution (a triangle edge length in metres, never finer than the terrain's
+    `resolution_m`).
+
+    It starts nothing (no line run, no drainage analysis, nothing written): a terrain with no kept drainage analysis is
+    refused in words. Returns the corridor (a GeoJSON Feature in lon/lat), its area, the streams largest first (drainage
+    area and length; their lines with include_stream_lines), the grid read, whether the drainage analysis is out of date
+    (with the sentence to relay) and `authored_method`. Read-only.
+    """
+    if threshold_ha is None or not 0.1 <= float(threshold_ha) <= 1_000_000:
+        raise ToolError("threshold_ha must be a number from 0.1 to 1,000,000 (hectares). Nothing was sent.")
+    if half_width_m is None or not 0 <= float(half_width_m) <= 1000:
+        raise ToolError("half_width_m must be a number from 0 to 1000 (metres). Nothing was sent.")
+    params: dict = {"threshold_ha": float(threshold_ha), "half_width_m": float(half_width_m)}
+    if bbox is not None:
+        if delineation_id is not None:
+            raise ToolError("Give delineation_id or bbox, not both. Nothing was sent.")
+        ok = isinstance(bbox, list) and len(bbox) == 4 and all(isinstance(v, (int, float)) for v in bbox)
+        if not ok or not (-180 <= bbox[0] < bbox[2] <= 180 and -90 <= bbox[1] < bbox[3] <= 90):
+            raise ToolError(
+                "bbox is [west, south, east, north] in degrees (lon/lat), west < east and south < north. "
+                "Nothing was sent."
+            )
+        params["bbox"] = ",".join(f"{float(v):g}" for v in bbox)
+    if delineation_id is not None:
+        params["delineation_id"] = delineation_id
+    links = {"panel": "catchments", "line": delineation_id}
+    try:
+        doc = await client.get(f"/projects/{project_id}/terrain/{terrain_id}/stream-corridor/", params=params)
+    except HydrataAPIError as exc:
+        if exc.status not in (400, 409):
+            raise
+        result = _corridor_refusal(exc)
+        if result["error_code"] == "NO_DRAINAGE_ANALYSIS":
+            result["next_step"] = CORRIDOR_NO_ANALYSIS_STEP
+        say = f"Could not read the streams of terrain {terrain_id}: {result['detail']}"
+        summary = {"terrain_id": terrain_id, "error_code": result["error_code"]}
+        await _hand_back(result, project_id, summary, say, **links)
+        return json.dumps(result, indent=2)
+    doc = doc if isinstance(doc, dict) else {}
+    features = ((doc.get("streams") or {}).get("features")) or []
+    streams = []
+    for feature in features[:STREAMS_LISTED] if not include_stream_lines else features:
+        props = feature.get("properties") or {}
+        item = {"drainage_area_ha": props.get("drainage_area_ha"), "length_m": props.get("length_m")}
+        if include_stream_lines:
+            item["geometry"] = feature.get("geometry")
+        streams.append(item)
+    corridor = doc.get("corridor")
+    grid_read = doc.get("grid")
+    resolution_m = doc.get("resolution_m")
+    result = {
+        "outcome": "ready",
+        "terrain_id": doc.get("terrain_id", terrain_id),
+        "terrain_title": _data(str(doc["terrain_title"])) if doc.get("terrain_title") is not None else None,
+        "grid": grid_read,
+        "resolution": HIGH_RES if grid_read == "full" else None,
+        "resolution_m": resolution_m,
+        "threshold_ha": doc.get("threshold_ha"),
+        "kept_stream_threshold_ha": doc.get("kept_stream_threshold_ha"),
+        "half_width_m": doc.get("half_width_m"),
+        "area": doc.get("area"),
+        "drainage_analysis": doc.get("drainage_analysis"),
+        "read_from": doc.get("read_from"),
+        "ran_anything": False,
+        "stream_count": doc.get("stream_count", len(features)),
+        "stream_length_m": doc.get("stream_length_m"),
+        "longest_stream_m": doc.get("longest_stream_m"),
+        "largest_drainage_area_ha": doc.get("largest_drainage_area_ha"),
+        "streams": streams,
+        "corridor": corridor,
+        "corridor_area_ha": doc.get("corridor_area_ha"),
+        "authored_method": doc.get("authored_method"),
+    }
+    if not include_stream_lines and len(features) > STREAMS_LISTED:
+        result["streams_listed"] = f"The {STREAMS_LISTED} largest of {len(features)}."
+    if corridor:
+        finest = f"{resolution_m:g} m" if isinstance(resolution_m, (int, float)) else "the terrain's cell size"
+        result["next_step"] = (
+            "To make the mesh finer along these streams, ask the user for the resolution (a triangle edge length in "
+            f"metres, never finer than {finest}), then write_input_layer(project_id={project_id}, kind='mesh_region', "
+            "features=[the corridor with properties {'resolution': <their figure>, 'resolution_units': 'm'}], "
+            "authored_method=<authored_method>)."
+        )
+    count = result["stream_count"]
+    threshold = doc.get("threshold_ha", threshold_ha)
+    parts = [
+        f"{count} stream{'s' if count != 1 else ''} draining at least {threshold:g} ha on terrain {terrain_id} "
+        f"({result['resolution'] or grid_read}, {resolution_m:g} m)."
+        if isinstance(resolution_m, (int, float))
+        else f"{count} streams draining at least {threshold:g} ha on terrain {terrain_id}."
+    ]
+    if corridor:
+        parts.append(
+            f"The corridor {doc.get('half_width_m', half_width_m):g} m each side covers {doc.get('corridor_area_ha')} ha."
+        )
+    if doc.get("sentence"):
+        parts.append(str(doc["sentence"]))
+    summary = {
+        "terrain_id": terrain_id,
+        "threshold_ha": threshold,
+        "streams": count,
+        "corridor_area_ha": doc.get("corridor_area_ha"),
+        "drainage_analysis": (doc.get("drainage_analysis") or {}).get("state"),
+    }
+    await _hand_back(result, project_id, summary, " ".join(parts), **links)
     return json.dumps(result, indent=2)
