@@ -28,7 +28,7 @@ Keys and connections are listed, and revoked, on the same Agent keys page. A run
 
 ## Tools
 
-Version 0.2.6 exposes fifty-nine tools, all listed below; twenty-four of them only read. Every tool carries MCP annotations: a `title` and explicit boolean `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` (`openWorldHint` is false on every tool: they reach only your Hydrata account). `destructiveHint` is true only on `cancel_run`, `delete_time_series` and `delete_observation`.
+Version 0.3.0 exposes sixty-one tools, all listed below; twenty-six of them only read. Every tool carries MCP annotations: a `title` and explicit boolean `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` (`openWorldHint` is false on every tool: they reach only your Hydrata account). `destructiveHint` is true only on `cancel_run`, `delete_time_series` and `delete_observation`.
 
 | Tool | Description |
 |------|-------------|
@@ -61,6 +61,8 @@ Version 0.2.6 exposes fifty-nine tools, all listed below; twenty-four of them on
 | `propose_drainage_correction` | Propose a drainage barrier, a drainage opening or excluded ground for a terrain; stored as a proposal and NOT applied until a person accepts it on the map |
 | `create_sub_catchments` | Create sub-catchments from a High resolution line's catchments (a target number or a stream threshold, forced points), or create a set again; a fast-screen result is refused 'High res only'; a draft until a person confirms it |
 | `get_sub_catchments` | Wait for and read sub-catchments: nodes, sub-catchments, reaches and their facts, notes, dragged boundaries, proposals waiting for a person, and each culvert with its area across the inlet, its flags and whether an opening is offered; outlines only on request |
+| `get_design_criteria` | Read the project's Design criteria (the minor and major storms, the time of concentration formula, runoff coefficients, rainfall table, minimum time of concentration, notes, levels datum) and its warnings; reads only, a person changes them on the map |
+| `get_flow_estimates` | Read a set's flow estimates: per sub-catchment and per node, the time of concentration by the Design criteria's formula and the Minor and Major Rational peak (m3/s) with its inputs |
 | `edit_sub_catchments` | Divide, merge, move a node, add a forced point or undo a dragged boundary on the draft, or take the culverts in after they changed; 'make this a link' is filed as a proposal a person accepts on the map |
 | `propose_sub_catchment_boundary` | Propose a new boundary between two sub-catchments; filed waiting until a person keeps it as drawn or makes the terrain agree |
 | `get_stream_corridor` | Read the streams of a terrain at a threshold you choose, and the corridor round them (a polygon to write as a mesh region), from the terrain's kept drainage analysis; starts nothing |
