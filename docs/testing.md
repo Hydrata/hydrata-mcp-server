@@ -70,6 +70,6 @@ schema and annotations. (The Inspector also has a `--cli` mode that takes the sa
 
 ### Calling a tool for real
 
-To call tools you need a real agent key (`hk_...`, created on your Hydrata account's Agent keys page) and
+To call tools you need a real agent key (`hk_...`, created on your Hydrata account's Agents page) and
 `HYDRATA_API_URL` pointing at a Hydrata that knows it, for example a local dev stack. Start with a read tool such as
 `list_projects`. Never paste a real key into an issue, a pull request or a log.

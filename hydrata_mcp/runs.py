@@ -48,7 +48,7 @@ async def start_simulation(
 
     Needs a launch-level agent key (a run spends compute); a read or draft key
     gets 403 AGENT_LEVEL_INSUFFICIENT — the user creates a launch key on the
-    site's Agent keys page (/agents/).
+    site's Agents page (/agents/).
 
     The scenario must be in 'built' status. Returns 202 with the new run.
     The run transitions through: built → queued → computing → processing → complete.

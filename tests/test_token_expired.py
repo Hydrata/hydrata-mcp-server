@@ -78,7 +78,7 @@ EXPIRED_BODY = {
     "error_code": "AGENT_TOKEN_EXPIRED",
 }
 REVOKED_DETAIL = (
-    "This connection is not valid: it was revoked on the Agent keys page, its sign-in expired or was "
+    "This connection is not valid: it was revoked on the Agents page, its sign-in expired or was "
     "issued for a different service, or its account is inactive. Connect again from your AI assistant."
 )
 
@@ -239,7 +239,7 @@ class TestDjangoTokenExpired:
         assert "Call the same tool again" in data["next_step"]
         assert "Do NOT ask the person to reconnect" in data["next_step"]
         text = result["content"][0]["text"]
-        assert "revoked on the Agent keys page" not in text and "Connect again" not in text
+        assert "revoked on the Agents page" not in text and "Connect again" not in text
 
     @respx.mock
     async def test_token_expired_mid_wait_ends_resumable_not_agent_key_invalid(self, connect_server, fake_clock):
@@ -274,4 +274,4 @@ class TestDjangoTokenExpired:
 
     async def test_token_expired_only_agent_key_invalid_carries_the_revoked_words(self, connect_server):
         """The MCP server writes no 'revoked ... connect again' text of its own: only Django's body carries it."""
-        assert "revoked on the Agent keys page" not in connect_server.module_source()
+        assert "revoked on the Agents page" not in connect_server.module_source()
