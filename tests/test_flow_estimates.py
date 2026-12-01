@@ -29,14 +29,16 @@ ROW = {
             "c": 0.5,
             "intensity_mm_h": 102.0,
             "rows": [{"duration_min": 20, "intensity_mm_h": 102}],
-            "q_m3s": 4.76875,
+            "q_m3s": 4.77,
+            "shown": {"c": 0.5, "intensity_mm_h": 102.0, "area_ha": 30.0, "q_m3s": 4.77},
             "sentence": None,
         },
         "major": {
             "c": 0.7,
             "intensity_mm_h": 174.0,
             "rows": [{"duration_min": 20, "intensity_mm_h": 174}],
-            "q_m3s": 11.3889,
+            "q_m3s": 11.39,
+            "shown": {"c": 0.7, "intensity_mm_h": 174.0, "area_ha": 30.0, "q_m3s": 11.39},
             "sentence": None,
         },
     },
@@ -88,7 +90,7 @@ async def test_flow_estimates_reads_peaks_formulas_inputs_and_typed_marks(_serve
     assert row["tc_min"] == 20.0 and row["typed"] == {"tc_min": True, "runoff_c": False}
     assert row["tc_by_formula"] == {"bransby_williams": 31.2, "kirpich": 12.1}
     assert row["peaks"]["major"] == {
-        "q_m3s": 11.4,
+        "q_m3s": 11.39,  # TASK-4818: the server's rounded peak, never a 3-figure cut of it
         "c": 0.7,
         "intensity_mm_h": 174.0,
         "rainfall_rows": [{"duration_min": 20, "intensity_mm_h": 174}],

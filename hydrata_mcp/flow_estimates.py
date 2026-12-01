@@ -23,17 +23,27 @@ FLOWS_RULE = (
 )
 
 
+def round_half_up(x, decimals):
+    """``x`` to ``decimals`` places, half up on its exact value: the number scheme's (and the server's) rounding."""
+    from decimal import ROUND_HALF_UP, Decimal
+
+    return Decimal(x).quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP)
+
+
 def _sig(value, digits=3):
     return None if value is None else float(f"{value:.{digits}g}")
 
 
 def _peaks(row: dict) -> dict:
+    """The peaks as the screen and the download print them (TASK-4818, one rounding rule): the server's Q is already
+    worked from the shown C, intensity and area and rounded half up to 0.01 m3/s, so it passes through untouched."""
     out = {}
     for storm, p in (row.get("peaks") or {}).items():
+        shown = p.get("shown") or {}
         out[storm] = {
-            "q_m3s": _sig(p.get("q_m3s")),
-            "c": p.get("c"),
-            "intensity_mm_h": _sig(p.get("intensity_mm_h")),
+            "q_m3s": p.get("q_m3s"),
+            "c": shown.get("c", p.get("c")),
+            "intensity_mm_h": shown.get("intensity_mm_h", _sig(p.get("intensity_mm_h"))),
             "rainfall_rows": p.get("rows") or [],
             "no_flow": _data(p["sentence"]) if p.get("sentence") else None,
         }
@@ -45,7 +55,7 @@ def _row(row: dict) -> dict:
         "kind": row.get("kind"),
         "id": row.get("id"),
         "name": _data(row["name"]) if row.get("name") else None,
-        "area_ha": _sig(row.get("area_ha"), 4),
+        "area_ha": None if row.get("area_ha") is None else float(round_half_up(row["area_ha"], 2)),
         "typed": row.get("typed"),
     }
     if "tc_min" in row:
