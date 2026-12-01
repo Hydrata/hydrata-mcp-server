@@ -2,6 +2,7 @@
 
 The same assertion runs in the hydrata pytest apps/gn_anuga/tests/test_side_change_api_aliases.py.
 """
+
 import pathlib
 import re
 

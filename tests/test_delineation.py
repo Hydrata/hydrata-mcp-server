@@ -1644,9 +1644,7 @@ async def test_promote_catchments_makes_the_layer_and_says_it_is_unreviewed(_ser
 async def test_adopt_catchments_says_what_of_the_sub_catchments_it_carries_and_what_it_leaves_out(_server):
     # review of W11 (TASK-4485, Decision 889: one entry; D16: the MCP relays what the Apply step says)
     _mock_project()
-    left_out = (
-        "Changes to the sub-catchments since they were confirmed are left out: confirm them under Sub-catchments to include them."
-    )
+    left_out = "Changes to the sub-catchments since they were confirmed are left out: confirm them under Sub-catchments to include them."
     carried = {"set_id": 7, "version": 2, "sub_catchments": 13, "nodes": 9, "reaches": 3}
     respx.post(PROMOTE).mock(
         return_value=httpx.Response(
