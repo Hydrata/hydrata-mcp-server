@@ -24,10 +24,12 @@ FLOWS_RULE = (
 
 
 def round_half_up(x, decimals):
-    """``x`` to ``decimals`` places, half up on its exact value: the number scheme's (and the server's) rounding."""
+    """``x`` to ``decimals`` places, half up on its shortest decimal form (``repr``, what a person reads), never on the
+    binary value: 80.005 -> 80.01, as the screen, the server and the download print it (TASK-4818)."""
     from decimal import ROUND_HALF_UP, Decimal
 
-    return Decimal(x).quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP)
+    exact = x if isinstance(x, Decimal) else Decimal(repr(float(x)))
+    return exact.quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP)
 
 
 def _sig(value, digits=3):
