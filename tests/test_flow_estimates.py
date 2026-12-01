@@ -60,6 +60,14 @@ DOC = {
     "sub_catchments": [ROW],
     "nodes": [{**ROW, "kind": "total_catchment", "id": 10, "sub_count": 1, "figure": {"minor": 4.77, "major": 11.4}}],
     "diversions": [],
+    "method_warnings": [
+        {
+            "code": "rational_area",
+            "row": ["total_catchment", 10],
+            "name": "CH0+100",
+            "params": {"value_ha": 90.0, "limit_ha": 80.0},
+        }
+    ],
     "warnings": [
         {
             "code": "out_of_range",
@@ -98,6 +106,15 @@ async def test_flow_estimates_reads_peaks_formulas_inputs_and_typed_marks(_serve
     }
     assert row["inputs"]["length_m"] == 944.4
     assert data["nodes"][0]["figure"] == {"minor": 4.77, "major": 11.4}
+    # TASK-4820: the method-limit warnings pass through as a code and parameters
+    assert data["method_warnings"] == [
+        {
+            "code": "rational_area",
+            "piece": "CH0+100",
+            "row": ["total_catchment", 10],
+            "params": {"value_ha": 90.0, "limit_ha": 80.0},
+        }
+    ]
     [warning] = data["warnings"]
     assert (warning["subject_type"], warning["subject_id"], warning["fingerprint"]) == ("flow_estimates", 7, FP)
     assert "Never choose a time of concentration formula" in data["rule"]

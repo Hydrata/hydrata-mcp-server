@@ -104,6 +104,12 @@ def flows_view(project_id, set_id, doc: dict) -> dict:
         "nodes": [_row(r) for r in doc.get("nodes") or [] if isinstance(r, dict)],
         "diversions": doc.get("diversions") or [],
         "warnings": warnings,
+        # TASK-4820: method-limit warnings as a code and parameters (never blocking; the agent words them for the person)
+        "method_warnings": [
+            {"code": w.get("code"), "piece": w.get("name"), "row": w.get("row"), "params": w.get("params")}
+            for w in doc.get("method_warnings") or []
+            if isinstance(w, dict)
+        ],
         "rule": FLOWS_RULE,
     }
 
