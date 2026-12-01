@@ -650,7 +650,7 @@ async def test_get_delineation_counts_every_suggestion_and_how_many_are_shallow(
 async def test_get_delineation_relays_what_adopting_now_leaves_out_of_the_sub_catchments(_server):
     # review of W11 (TASK-4485): the line read's adopt_sub_catchments, as the Apply step says it
     _mock_project()
-    left_out = "The sub-catchments are a draft: confirm them (step 3) to include them."
+    left_out = "The sub-catchments are a draft: confirm them under Sub-catchments to include them."
     adopt = {"set_id": 7, "version": None, "sub_catchments": 0, "nodes": 0, "reaches": 0, "left_out_sentence": left_out}
     respx.get(ONE).mock(return_value=httpx.Response(200, json=_doc(adopt_sub_catchments=adopt)))
     data = await _read(_server, timeout_seconds=30, poll_interval_seconds=0)
@@ -1645,7 +1645,7 @@ async def test_adopt_catchments_says_what_of_the_sub_catchments_it_carries_and_w
     # review of W11 (TASK-4485, Decision 889: one entry; D16: the MCP relays what the Apply step says)
     _mock_project()
     left_out = (
-        "Changes to the sub-catchments since they were confirmed are left out: confirm them (step 3) to include them."
+        "Changes to the sub-catchments since they were confirmed are left out: confirm them under Sub-catchments to include them."
     )
     carried = {"set_id": 7, "version": 2, "sub_catchments": 13, "nodes": 9, "reaches": 3}
     respx.post(PROMOTE).mock(
@@ -1673,7 +1673,7 @@ async def test_adopt_catchments_says_what_of_the_sub_catchments_it_carries_and_w
 async def test_adopt_catchments_relays_that_a_step_2_diversion_is_not_taken_in(_server):
     # TASK-4603 (Gate 3 pre-walk F4): the layer follows the sub-catchments' own diversions; the API says when the line's differ
     _mock_project()
-    sentence = "Diversions changed in step 2: take them in (step 3) before adopting."
+    sentence = "Diversions changed under Catchments: take them in under Sub-catchments before adopting."
     carried = {"set_id": 7, "version": 1, "sub_catchments": 13, "nodes": 9, "reaches": 3}
     respx.post(PROMOTE).mock(
         return_value=httpx.Response(

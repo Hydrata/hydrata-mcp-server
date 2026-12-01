@@ -26,8 +26,8 @@ answers 'Culverts have changed since these were created.' (the draft made again 
 
 Diversions (W12.5, TASK-4598): get_sub_catchments reads a diverted point (a node whose water goes on to the receiving
 drainage point, `diverted_to`), each diversion link with its facts (area arriving, length, fall, slope, drain depth) and each
-sub-catchment's `label_point` (inside its own piece); a diversion ticked or unticked in step 2 since reads 'Diversions
-changed in step 2.' (never a blocker), and edit_sub_catchments' take_diversions_in takes them in with every edit made again:
+sub-catchment's `label_point` (inside its own piece); a diversion ticked or unticked under Catchments since reads 'Diversions
+changed under Catchments.' (never a blocker), and edit_sub_catchments' take_diversions_in takes them in with every edit made again:
 a preview first (nothing stored, the edits made again and those that cannot be, each with its sentence), then preview
 false. create_sub_catchments' estimate_only answers the divide's preview (TASK-4697), nothing stored.
 
@@ -435,9 +435,9 @@ def _set(doc: dict, full=True, shapes_of=()) -> dict:
 
 
 LINE_SET_RULE = (
-    "The line's set is the one the person's step 3 shows and adopt_catchments carries (its confirmed version): the set "
+    "The line's set is the one the person's Sub-catchments step shows and adopt_catchments carries (its confirmed version): the set "
     "its adopted layer was made from, else the newest set with a confirmed version. A newer set (an agent's draft) "
-    "waits beside it: step 3 offers it to the person in one line, and only a person confirms it."
+    "waits beside it: the Sub-catchments step offers it to the person in one line, and only a person confirms it."
 )
 
 
@@ -683,8 +683,8 @@ async def get_sub_catchments(
     label sits as `label_point`, the node it drains to, area, facts and its 'can share water' notes with their ids),
     reaches and links with their facts (a diversion's: area arriving, length, fall, slope, drain depth), the dragged
     boundaries and their state (waiting, in the terrain, kept as drawn), the proposals waiting for a person, and
-    `sentences` to relay (for example 'The line has run again since these were created.', or 'Diversions changed in
-    step 2. Take the diversions in.', which never holds a confirm). Each fact's unit, definition and source is given
+    `sentences` to relay (for example 'The line has run again since these were created.', or 'Diversions changed
+    under Catchments. Take the diversions in.', which never holds a confirm). Each fact's unit, definition and source is given
     once, in `fact_definitions`. Shapes stay on the map, except the outlines you ask for with outlines_of, and the
     streams a divide goes on with streams_of (aim a divide at one). `timed_out` is normal: read again later. Read-only.
     """
@@ -786,7 +786,7 @@ async def edit_sub_catchments(
         "PROPOSE that a 'can share water' note (note_id) becomes a link, with a reason: a person accepts it on the map; "
         "take_culverts_in: when the read says 'Culverts have changed since these were created.', place the project's "
         "culverts as they are now (the draft is made again, its edits by hand kept; after a confirm, a new draft); "
-        "take_diversions_in: when the read says 'Diversions changed in step 2.', make the sub-catchments again with the "
+        "take_diversions_in: when the read says 'Diversions changed under Catchments.', make the sub-catchments again with the "
         "line's diversions as they are now, every edit made by hand made again (after a confirm, a new draft). It "
         "previews first (preview, default true).",
     ],
