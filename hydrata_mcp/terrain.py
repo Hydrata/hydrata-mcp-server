@@ -667,6 +667,64 @@ def _source_line(row: dict) -> str:
     return line
 
 
+def _join_and(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _catchment_words(finding, fetched: bool = False) -> str:
+    """The catchment finding (TASK-4892) as words for the agent to say: data first, fixes in order, never an acknowledgement.
+
+    ``fetched``: create_terrain_from_source has already started the fetch for the box it was given (the finding never
+    blocks it). River names are OpenStreetMap text, so they are data. Empty when the server sent no finding.
+    """
+    if not isinstance(finding, dict):
+        return ""
+    if finding.get("status") == "unavailable":
+        return (
+            f"Catchment check unavailable (reason: {finding.get('reason')}), so this box has not been compared with the "
+            "HydroSHEDS catchment. The fetch can still go ahead."
+        )
+    area = finding.get("upstream_area_km2")
+    if finding.get("status") != "ok" or not isinstance(area, (int, float)):
+        return str(finding.get("message") or "")
+    ref = finding.get("reference") or {}
+    cite = f"{ref.get('source', 'HydroSHEDS')} {ref.get('version', 'v1')}, {ref.get('grade', 'screening')} grade"
+    if finding.get("box_covers_catchment"):
+        return f"This box holds the whole catchment above it: about {area:,.0f} km² ({cite})."
+    box_km2 = finding.get("box_area_km2")
+    words = f"This box is {box_km2:,.1f} km² of a catchment of about {area:,.0f} km² ({cite})."
+    rivers = [r for r in finding.get("entering_rivers") or [] if r.get("origin") == "hydrorivers"] or (
+        finding.get("entering_rivers") or []
+    )
+    if rivers:
+        sides = sorted({r.get("side") for r in rivers if r.get("side")})
+        where = f" on its {_join_and(sides)} edge" if len(sides) == 1 else " across its edges"
+        names = [_data(r["name"]) for r in rivers if r.get("name")]
+        count = len(rivers)
+        many = "Two" if count == 2 else str(count)
+        if names and len(names) == count:
+            words += f" {many if count > 1 else 'One'} mapped {'rivers enter' if count > 1 else 'river enters'}{where}: {_join_and(names)} (OpenStreetMap names, direction not yet verified)."
+        else:
+            words += f" {many if count > 1 else 'One'} mapped {'rivers enter' if count > 1 else 'river enters'}{where}."
+    if finding.get("coverage") == "partial":
+        words += " The check may be incomplete near a coast or the edge of the published data."
+    box = finding.get("suggested_box")
+    if box:
+        area_sb = finding.get("suggested_box_area_km2")
+        limits = finding.get("suggested_box_limits") or {}
+        sb = f"{box[0]:g} to {box[2]:g} E, {box[1]:g} to {box[3]:g} N, about {area_sb:,.0f} km²"
+        if limits.get("state") not in (None, "ok"):
+            words += (
+                f" The suggested box ({sb}) is over the terrain limits: {limits.get('message')} Ask the user for the "
+                "terrain of the upstream area, or an external catchment from HydroSHEDS with a hydrograph (their own series or a constant flow)."
+            )
+        elif fetched:
+            words += f" The fetch for the box you gave has started. Do you have terrain for the upstream area? If not, the suggested box is {sb}."
+        else:
+            words += f" Do you have terrain for the upstream area? If not, I can fetch the suggested box instead: {sb}."
+    return words
+
+
 @_tool("list_terrain_sources")
 async def list_terrain_sources(
     project_id: Annotated[int, "The project ID (the key needs Contributor rights on it)"],
@@ -687,6 +745,12 @@ async def list_terrain_sources(
     LiDAR such as Geoscience Australia 5 m where it has data. Pick one whose `cap.state`
     is ok and pass its `key` to create_terrain_from_source. Tell the user which source
     you chose, its resolution, licence and datum (`say_to_user` says it for you).
+
+    `catchment_finding` says whether the box is a whole catchment or part of one (HydroSHEDS v1, screening grade):
+    `upstream_area_km2`, `box_share_pct`, `entering_rivers` (side, crossing, upstream area; OpenStreetMap names, direction
+    unverified), `suggested_box` with the terrain limits checked, and `fixes` in order (the user's own terrain; the suggested
+    box; an external catchment). If its `status` is `unavailable` the check could not be read: the fetch can still go ahead.
+    `say_to_user` leads with it: tell the user, and ask before fetching the suggested box.
     """
     box = _bbox_args(bbox)
     if box is None:
@@ -701,6 +765,9 @@ async def list_terrain_sources(
         "count": len(rows),
         "sources": rows,
     }
+    finding = data.get("catchment_finding") if isinstance(data, dict) else None
+    if finding is not None:
+        result["catchment_finding"] = finding
     usable = [row for row in rows if (row.get("cap") or {}).get("state") == "ok"]
     if not rows:
         say = "No terrain source Hydrata offers covers that area. Check the box is in WGS84 degrees, or upload your own GeoTIFF."
@@ -717,6 +784,9 @@ async def list_terrain_sources(
             + (f"Others: {'; '.join(_source_line(r) for r in rows if r is not best)}. " if len(rows) > 1 else "")
             + "Tell the user which source you would use and why, then call create_terrain_from_source."
         )
+    catchment = _catchment_words(finding)
+    if catchment:
+        say = f"{catchment} {say}"
     summary = {
         "bbox": box,
         "sources": [
@@ -725,6 +795,10 @@ async def list_terrain_sources(
             for row in rows
         ],
     }
+    if isinstance(finding, dict):
+        summary["catchment_finding"] = {
+            k: finding.get(k) for k in ("status", "reason", "upstream_area_km2", "box_share_pct")
+        }
     await _hand_back(result, project_id, summary, say, panel="inputs")
     return json.dumps(result, indent=2)
 
@@ -761,7 +835,8 @@ async def create_terrain_from_source(
     The result is get_terrain's envelope (`outcome` ready | error | timed_out, `terrain`,
     `polls`) plus `terrain_source`: the source's `key`, `name`, `resolution_m`, `licence`,
     `credit` and `vertical_datum`. `timed_out` is normal for a large area: keep calling
-    get_terrain(project_id, terrain_id). A refusal (the box is over the source's size cap,
+    get_terrain(project_id, terrain_id). `catchment_finding` is the same finding as list_terrain_sources gives
+    for the box (it never blocks the fetch). A refusal (the box is over the source's size cap,
     the source has no data there, an unknown source) comes back as `outcome: refused`
     with the reason in `say_to_user` and nothing is created.
     """
@@ -801,6 +876,7 @@ async def create_terrain_from_source(
         )
         return json.dumps(result, indent=2)
     terrain_id = body.get("id")
+    finding = body.get("catchment_finding")
     # One poll helper: get_terrain IS it (module functions stay plain callables).
     polled = json.loads(await get_terrain(project_id, terrain_id, timeout_seconds, poll_interval_seconds))
     # The registry row for what was fetched: resolution, licence, credit, datum. Best effort.
@@ -836,6 +912,14 @@ async def create_terrain_from_source(
         say = f"The terrain fetch failed. {credit} Try another source or upload a GeoTIFF."
     else:
         say = f"The terrain fetch is under way ({polled.get('status')}). {credit} I am still waiting on it."
+    if finding is not None:
+        polled["catchment_finding"] = finding
+        summary["catchment_finding"] = {
+            k: finding.get(k) for k in ("status", "reason", "upstream_area_km2", "box_share_pct")
+        }
+        catchment = _catchment_words(finding, fetched=True)
+        if catchment:
+            say = f"{catchment} {say}"
     polled["summary"] = summary
     polled["say_to_user"] = say
     return json.dumps(_elide_presigned(polled), indent=2)

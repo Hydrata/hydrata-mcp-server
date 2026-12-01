@@ -262,3 +262,155 @@ async def test_create_levels_datum_mismatch_reaches_say_to_user(_server):
         )
     )
     assert sentence in data["say_to_user"] and data["levels_datum"] == levels
+
+
+# ---------------------------------------------------------------------------
+# TASK-4892 (epic 4882 W2.1): the pre-fetch catchment finding is relayed, data first, fixes in order
+# ---------------------------------------------------------------------------
+
+FINDING = {
+    "status": "ok",
+    "bbox": [39.254, -6.824, 39.286, -6.791],
+    "box_area_km2": 12.9,
+    "box_share_pct": 4.6,
+    "box_covers_catchment": False,
+    "upstream_area_km2": 280.0,
+    "coverage": "full",
+    "reference": {"source": "HydroSHEDS", "version": "v1", "grade": "screening"},
+    "entering_rivers": [
+        {
+            "origin": "hydrorivers",
+            "source": "HydroRIVERS",
+            "side": "west",
+            "name": "Msimbazi River",
+            "upstream_area_km2": 263.6,
+        },
+        {
+            "origin": "hydrorivers",
+            "source": "HydroRIVERS",
+            "side": "west",
+            "name": "Ng'ombe River",
+            "upstream_area_km2": 12.4,
+        },
+    ],
+    "suggested_box": [38.987, -6.975, 39.283, -6.766],
+    "suggested_box_area_km2": 756.0,
+    "suggested_box_limits": {"state": "ok", "message": None},
+    "fixes": [{"order": 1, "fix": "own_terrain"}, {"order": 2, "fix": "extend_terrain_to_catchment"}],
+}
+UNAVAILABLE = {
+    "status": "unavailable",
+    "reason": "timeout",
+    "message": "Catchment check unavailable (reason: timeout).",
+}
+MSIMBAZI = [39.254, -6.824, 39.286, -6.791]
+
+
+@respx.mock
+async def test_list_relays_the_catchment_finding_data_first_and_asks_without_acknowledging(_server):
+    respx.get(SOURCES).mock(
+        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": FINDING})
+    )
+    _project()
+    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
+    assert data["catchment_finding"]["upstream_area_km2"] == 280.0
+    say = data["say_to_user"]
+    assert say.startswith("This box is 12.9 km² of a catchment of about 280 km² (HydroSHEDS v1, screening grade).")
+    assert (
+        "Msimbazi River" in say
+        and "Ng'ombe River" in say
+        and "west edge" in say
+        and "direction not yet verified" in say
+    )
+    assert say.index("Do you have terrain for the upstream area?") < say.index(
+        "38.987 to 39.283 E, -6.975 to -6.766 N, about 756 km²"
+    )
+    assert "acknowledge" not in say.lower() and "cut" not in say.lower().split()
+    assert data["summary"]["catchment_finding"]["upstream_area_km2"] == 280.0
+
+
+@respx.mock
+async def test_list_says_catchment_check_unavailable_and_the_fetch_can_go_ahead(_server):
+    respx.get(SOURCES).mock(
+        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": UNAVAILABLE})
+    )
+    _project()
+    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
+    assert data["say_to_user"].startswith("Catchment check unavailable (reason: timeout)")
+    assert "fetch can still go ahead" in data["say_to_user"] and data["outcome"] == "listed"
+
+
+@respx.mock
+async def test_list_without_a_finding_is_unchanged(_server):
+    respx.get(SOURCES).mock(return_value=httpx.Response(200, json={"bbox": SULLIVANS, "sources": [GA, COP]}))
+    _project()
+    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": SULLIVANS}))
+    assert "catchment_finding" not in data and "catchment" not in data["say_to_user"].lower()
+
+
+@respx.mock
+async def test_list_over_the_limits_names_the_external_catchment_option_last(_server):
+    over = dict(FINDING, suggested_box_limits={"state": "too_large", "message": "Selected area is 90,000 km²."})
+    respx.get(SOURCES).mock(
+        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": over})
+    )
+    _project()
+    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
+    say = data["say_to_user"]
+    assert "over the terrain limits" in say and "terrain of the upstream area" in say
+    assert say.index("terrain of the upstream area") < say.index("external catchment from HydroSHEDS")
+
+
+@respx.mock
+async def test_create_relays_the_finding_and_the_fetch_goes_ahead(_server):
+    respx.post(CREATE).mock(
+        return_value=httpx.Response(202, json=dict(_terrain("creating"), catchment_finding=FINDING))
+    )
+    respx.get(f"{BASE}/projects/1114/terrain/55/").mock(return_value=httpx.Response(200, json=_terrain("ready")))
+    respx.get(SOURCES).mock(return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP]}))
+    _project()
+    data = _tool_json(
+        await _call_as_caller(
+            _server,
+            "create_terrain_from_source",
+            {
+                "project_id": 1114,
+                "bbox": MSIMBAZI,
+                "source": "copernicus_glo30",
+                "levels_datum": "EGM2008",
+                "poll_interval_seconds": 0,
+                "timeout_seconds": 5,
+            },
+        )
+    )
+    assert data["outcome"] == "ready" and data["catchment_finding"]["upstream_area_km2"] == 280.0
+    say = data["say_to_user"]
+    assert say.startswith("This box is 12.9 km² of a catchment of about 280 km²")
+    assert "The fetch for the box you gave has started." in say and "acknowledge" not in say.lower()
+
+
+@respx.mock
+async def test_create_relays_an_unavailable_check_in_words(_server):
+    respx.post(CREATE).mock(
+        return_value=httpx.Response(202, json=dict(_terrain("creating"), catchment_finding=UNAVAILABLE))
+    )
+    respx.get(f"{BASE}/projects/1114/terrain/55/").mock(return_value=httpx.Response(200, json=_terrain("ready")))
+    respx.get(SOURCES).mock(return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP]}))
+    _project()
+    data = _tool_json(
+        await _call_as_caller(
+            _server,
+            "create_terrain_from_source",
+            {
+                "project_id": 1114,
+                "bbox": MSIMBAZI,
+                "source": "copernicus_glo30",
+                "levels_datum": "EGM2008",
+                "poll_interval_seconds": 0,
+                "timeout_seconds": 5,
+            },
+        )
+    )
+    assert (
+        data["say_to_user"].startswith("Catchment check unavailable (reason: timeout)") and data["outcome"] == "ready"
+    )
