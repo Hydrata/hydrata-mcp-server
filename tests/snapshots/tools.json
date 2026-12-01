@@ -1462,10 +1462,20 @@
       "readOnlyHint": true,
       "title": "Read the flow estimates of sub-catchments"
     },
-    "description": "Read the flow estimates of a set of sub-catchments: per sub-catchment and per node's total catchment the time of\nconcentration by the formula the engineer chose in the Design criteria (and by the other formulas while the\nsensitivity switch is on), the inputs used, and the Minor and Major Rational peak (Q = C i A / 360, m3/s) with its\nrunoff coefficient, intensity (mm/h) and the rainfall-table rows read; per diversion the arriving peak (peaks\nadded, no routing). `to_set_first` lists what the person must set before any number shows. Show the person the\ntable; never choose a formula, a coefficient or a rainfall table, and never type a value: only the person does, in\nthe browser. Read-only.",
+    "description": "Read the flow estimates of a set of sub-catchments: per sub-catchment and per node's total catchment the time of\nconcentration by the formula the engineer chose in the Design criteria (and by the other formulas while the\nsensitivity switch is on), the inputs used, and the Minor and Major Rational peak (Q = C i A / 360, m3/s) with its\nrunoff coefficient, intensity (mm/h) and the rainfall-table rows read; per diversion the arriving peak (peaks\nadded, no routing). `to_set_first` lists what the person must set before any number shows. Show the person the\ntable; never choose a formula, a coefficient or a rainfall table, and never type a value: only the person does, in\nthe browser. Read-only. A big set is read a page at a time: `paging` gives, for `sub_catchments` and `nodes`, the\n`total` rows and the `next_offset` to read next (null on the last page); pass it as `offset` for the next page.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "limit": {
+          "default": 200,
+          "description": "At most this many rows of each table per read; see `paging`",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Start at this row of each table (sub_catchments and nodes); see `paging`",
+          "type": "integer"
+        },
         "project_id": {
           "description": "The project ID",
           "type": "integer"

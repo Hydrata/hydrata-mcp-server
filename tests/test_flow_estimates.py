@@ -157,6 +157,38 @@ async def test_flow_estimates_reads_a_version_when_asked(_server):
     assert route.calls[0].request.url.params["version"] == "1"
 
 
+@respx.mock
+async def test_flow_estimates_reads_a_page_of_each_table_and_says_where_the_next_starts(_server):
+    # TASK-4819: a set of thousands of pieces is read a page at a time: each table by its own request
+    _mock_project()
+    pages = {
+        "sub_catchments": {
+            **DOC,
+            "nodes": [],
+            "paging": {"section": "sub_catchments", "offset": 200, "limit": 100, "total": 5000, "next_offset": 300},
+        },
+        "nodes": {
+            **DOC,
+            "sub_catchments": [],
+            "paging": {"section": "nodes", "offset": 200, "limit": 100, "total": 250, "next_offset": None},
+        },
+    }
+    route = respx.get(FLOWS).mock(side_effect=lambda r: httpx.Response(200, json=pages[r.url.params["section"]]))
+    data = _tool_json(
+        await _call_as_caller(
+            _server, "get_flow_estimates", {"project_id": 42, "sub_catchments_id": 7, "offset": 200, "limit": 100}
+        )
+    )
+    sent = [dict(c.request.url.params) for c in route.calls]
+    assert sent == [
+        {"offset": "200", "limit": "100", "section": "sub_catchments"},
+        {"offset": "200", "limit": "100", "section": "nodes"},
+    ]
+    assert data["paging"]["sub_catchments"]["next_offset"] == 300 and data["paging"]["sub_catchments"]["total"] == 5000
+    assert data["paging"]["nodes"]["next_offset"] is None
+    assert len(data["sub_catchments"]) == 1 and len(data["nodes"]) == 1
+
+
 async def test_flow_estimates_no_tool_types_a_value_or_changes_the_criteria(_server):
     from pathlib import Path
 
