@@ -671,6 +671,16 @@ def _join_and(items: list[str]) -> str:
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
+def _limit_numbers(limits: dict) -> str:
+    """The two numbers behind "over the terrain limit" (the box's size and the maximum), as `: A against a maximum of B`."""
+    area, max_area, max_span = limits.get("area_km2"), limits.get("max_area_km2"), limits.get("max_span_deg")
+    if isinstance(area, (int, float)) and isinstance(max_area, (int, float)) and area > max_area:
+        return f" ({area:,.0f} km² against a maximum of {max_area:,.0f} km²)"
+    if isinstance(max_span, (int, float)):
+        return f" (its span is over the maximum of {max_span:g}° on each side)"
+    return ""
+
+
 def _catchment_words(finding, fetched: bool = False) -> str:
     """The catchment finding (TASK-4892) as words for the agent to say: data first, fixes in order, never an acknowledgement.
 
@@ -701,21 +711,21 @@ def _catchment_words(finding, fetched: bool = False) -> str:
         where = f" on its {_join_and(sides)} edge" if len(sides) == 1 else " across its edges"
         names = [_data(r["name"]) for r in rivers if r.get("name")]
         count = len(rivers)
-        many = "Two" if count == 2 else str(count)
+        enters = f"{count} mapped {'rivers enter' if count > 1 else 'river enters'}{where}"
         if names and len(names) == count:
-            words += f" {many if count > 1 else 'One'} mapped {'rivers enter' if count > 1 else 'river enters'}{where}: {_join_and(names)} (OpenStreetMap names, direction not yet verified)."
+            words += f" {enters}: {_join_and(names)} (OpenStreetMap names, direction not yet verified)."
         else:
-            words += f" {many if count > 1 else 'One'} mapped {'rivers enter' if count > 1 else 'river enters'}{where}."
+            words += f" {enters}."
     if finding.get("coverage") == "partial":
         words += " The check may be incomplete near a coast or the edge of the published data."
     box = finding.get("suggested_box")
     if box:
         area_sb = finding.get("suggested_box_area_km2")
         limits = finding.get("suggested_box_limits") or {}
-        sb = f"{box[0]:g} to {box[2]:g} E, {box[1]:g} to {box[3]:g} N, about {area_sb:,.0f} km²"
+        sb = f"longitude {box[0]:g} to {box[2]:g}, latitude {box[1]:g} to {box[3]:g}, about {area_sb:,.0f} km²"
         if limits.get("state") not in (None, "ok"):
             words += (
-                f" The suggested box ({sb}) is over the terrain limits: {limits.get('message')} Ask the user for the "
+                f" The suggested box ({sb}) is over the terrain limit{_limit_numbers(limits)}. Ask the user for the "
                 "terrain of the upstream area, or an external catchment from HydroSHEDS with a hydrograph (their own series or a constant flow)."
             )
         elif fetched:
