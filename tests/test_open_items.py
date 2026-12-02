@@ -69,7 +69,7 @@ async def test_open_items_of_a_line_are_listed_by_kind_with_who_decides_each_and
     )
     data = _tool_json(await _list(_server, line_id=65))
     assert dict(route.calls[0].request.url.params) == {"line_id": "65"}
-    assert data["count"] == 4 and data["counts"] == {"warning": 2, "agent_built": 1, "proposal": 1}
+    assert data["count"] == 4 and data["counts"] == {"warning": 2, "agent_built": 1, "proposal": 1, "build_hold": 0}
     assert data["decided_count"] == 1
     first = data["open"][0]
     assert (first["kind"], first["subject_type"], first["subject_id"]) == ("warning", "delineation", 65)
@@ -94,7 +94,9 @@ async def test_open_items_of_a_project_send_no_line_and_say_when_nothing_waits(_
     data = _tool_json(await _list(_server))
     assert dict(route.calls[0].request.url.params) == {}
     assert (
-        data["count"] == 0 and data["open"] == [] and data["counts"] == {"warning": 0, "agent_built": 0, "proposal": 0}
+        data["count"] == 0
+        and data["open"] == []
+        and data["counts"] == {"warning": 0, "agent_built": 0, "proposal": 0, "build_hold": 0}
     )
     assert data["say_to_user"] == "Nothing waits for a person in project 42."
     assert data["ui_url"].endswith("/catalogue/#/map/77?panel=catchments")
@@ -395,3 +397,33 @@ async def test_no_tool_writes_the_design_criteria(_server):
     assert '.patch(f"/projects/{project_id}/design-criteria' not in sources
     names = {t.name for t in await _server.mcp.list_tools()}
     assert "get_design_criteria" in names and not any("criteria" in n and n != "get_design_criteria" for n in names)
+
+
+# TASK-4895 (epic 4882 W2.4): a held build is listed, and no tool acknowledges it.
+HOLD = _item(
+    "build_hold",
+    "scenario",
+    5,
+    "Build held on 'Msimbazi 100y': the Msimbazi crosses the model boundary with no inflow there.",
+)
+
+
+@respx.mock
+async def test_open_items_lists_a_build_hold_and_says_who_clears_it(_server):
+    _mock_project()
+    respx.get(DECISIONS).mock(return_value=httpx.Response(200, json={"project": 42, "open": [HOLD], "decided": []}))
+    data = _tool_json(await _list(_server))
+    assert data["counts"]["build_hold"] == 1 and data["count"] == 1
+    row = data["open"][0]
+    assert (row["kind"], row["subject_type"], row["subject_id"]) == ("build_hold", "scenario", 5)
+    assert "a person records 'model part of the catchment' with a reason" in row["who_decides"]
+    assert "an inflow at each crossing also clears it" in row["who_decides"]
+    assert "fingerprint" not in row  # only a warning can be dismissed by a tool
+    assert "1 held build" in data["say_to_user"]
+    assert "AGENT_KEY_SCOPE" in data["rule"] and "model part of the catchment" in data["rule"]
+
+
+async def test_no_tool_acknowledges_a_build_hold(_server):
+    names = {t.name for t in await _server.mcp.list_tools()}
+    assert "list_open_items" in names
+    assert not [n for n in names if "acknowledge" in n or "model_part" in n or "build_hold" in n]

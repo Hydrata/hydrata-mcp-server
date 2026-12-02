@@ -303,6 +303,41 @@ UNREVIEWED_INPUTS = "UNREVIEWED_INPUTS"
 RUN_INVALIDATED = "RUN_INVALIDATED"
 INPUT_REVIEW_REFUSALS = (UNREVIEWED_INPUTS, RUN_INVALIDATED)
 
+# TASK-4895 (epic 4882 W2.4) - build hold. Hydrata refuses a build (409 ENTERING_RIVER_NO_INFLOW) while a mapped river
+# enters across the model boundary with no inflow near the crossing. Only a person records 'model part of the
+# catchment' (with a reason, in the Scenario panel); an inflow at each crossing also clears it. The body is relayed
+# verbatim; this server adds outcome, next_step, say_to_user and ui_url. It never waits and no tool acknowledges.
+ENTERING_RIVER_NO_INFLOW = "ENTERING_RIVER_NO_INFLOW"
+
+
+def _river_names(rivers) -> str:
+    names = []
+    for river in rivers or []:
+        if isinstance(river, dict):
+            names.append(_data(river.get("name")) or f"HydroRIVERS {river.get('id')}")
+    if not names:
+        return "an entering river"
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+async def _build_hold_hand_back(result: dict, project_id, scenario_id) -> dict:
+    """outcome / next_step / say_to_user / ui_url for an ENTERING_RIVER_NO_INFLOW refusal."""
+    rivers = result.get("entering_rivers") or []
+    result["outcome"] = "entering_river_no_inflow"
+    result["next_step"] = (
+        "Ask the user which they want: an inflow at each crossing (you can add one with write_input_layer), or they "
+        "record 'model part of the catchment' with a reason in the Scenario panel (ui_url): only a person can, no tool "
+        "does. Do not call build_scenario in a loop: build again only once an inflow is added or they have said they "
+        "recorded it."
+    )
+    say = (
+        f"The build is held: {_river_names(rivers)} {'crosses' if len(rivers) == 1 else 'cross'} the model boundary "
+        "and no inflow brings the water in. I can add an inflow at each crossing, or you can record 'model part of "
+        "the catchment' with a reason in the Scenario panel. Which do you want? Nothing was built."
+    )
+    summary = {"scenario_id": scenario_id, "outcome": "entering_river_no_inflow", "entering_river_count": len(rivers)}
+    return await _hand_back(result, project_id, summary, say, panel="scenarios", scenario=scenario_id)
+
 
 def _input_names(items) -> str:
     names = []
