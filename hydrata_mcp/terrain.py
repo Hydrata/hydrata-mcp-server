@@ -689,6 +689,11 @@ def _catchment_words(finding, fetched: bool = False) -> str:
     """
     if not isinstance(finding, dict):
         return ""
+    if finding.get("status") == "unavailable" and finding.get("reason") == "too_large":
+        return (
+            f"Catchment check unavailable (reason: too_large): {finding.get('message') or 'the box is over the terrain limit'} "
+            "The box was not compared with the HydroSHEDS catchment. Draw a smaller box to check it."
+        )
     if finding.get("status") == "unavailable":
         return (
             f"Catchment check unavailable (reason: {finding.get('reason')}), so this box has not been compared with the "
@@ -702,7 +707,13 @@ def _catchment_words(finding, fetched: bool = False) -> str:
     if finding.get("box_covers_catchment"):
         return f"This box holds the whole catchment above it: about {area:,.0f} km² ({cite})."
     box_km2 = finding.get("box_area_km2")
-    words = f"This box is {box_km2:,.1f} km² of a catchment of about {area:,.0f} km² ({cite})."
+    if finding.get("entering_river_count") == 0:
+        words = (
+            f"No mapped river enters this box, but the stream in it drains about {area:,.0f} km² and the box is "
+            f"{box_km2:,.1f} km² ({cite}). Water can still enter from a smaller stream than the map shows."
+        )
+    else:
+        words = f"This box is {box_km2:,.1f} km² of a catchment of about {area:,.0f} km² ({cite})."
     rivers = [r for r in finding.get("entering_rivers") or [] if r.get("origin") == "hydrorivers"] or (
         finding.get("entering_rivers") or []
     )
@@ -723,6 +734,11 @@ def _catchment_words(finding, fetched: bool = False) -> str:
         area_sb = finding.get("suggested_box_area_km2")
         limits = finding.get("suggested_box_limits") or {}
         sb = f"longitude {box[0]:g} to {box[2]:g}, latitude {box[1]:g} to {box[3]:g}, about {area_sb:,.0f} km²"
+        if (
+            finding.get("suggested_box_basis") == "hydrobasins_piece"
+            and (finding.get("reference") or {}).get("area_agrees") is False
+        ):
+            sb += ", drawn from a HydroBASINS piece that may be larger than needed"
         if limits.get("state") not in (None, "ok"):
             words += (
                 f" The suggested box ({sb}) is over the terrain limit{_limit_numbers(limits)}. Ask the user for the "

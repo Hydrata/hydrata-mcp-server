@@ -464,3 +464,46 @@ async def test_create_relays_an_unavailable_check_in_words(_server):
     assert (
         data["say_to_user"].startswith("Catchment check unavailable (reason: timeout)") and data["outcome"] == "ready"
     )
+
+
+@respx.mock
+async def test_list_a_small_box_with_no_entering_river_says_what_is_known_and_offers_the_extend(_server):
+    small = dict(
+        FINDING,
+        box_area_km2=29.3,
+        box_share_pct=71.6,
+        upstream_area_km2=40.9,
+        entering_river_count=0,
+        entering_rivers=[],
+        suggested_box_basis="hydrobasins_piece",
+        reference={"source": "HydroSHEDS", "version": "v1", "grade": "screening", "area_agrees": False},
+    )
+    respx.get(SOURCES).mock(
+        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": small})
+    )
+    _project()
+    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
+    say = data["say_to_user"]
+    assert say.startswith(
+        "No mapped river enters this box, but the stream in it drains about 41 km² and the box is 29.3 km² "
+        "(HydroSHEDS v1, screening grade)."
+    )
+    assert "of a catchment" not in say and "Do you have terrain for the upstream area?" in say
+    assert "may be larger than needed" in say
+
+
+@respx.mock
+async def test_list_a_box_over_the_terrain_limit_says_so_in_words(_server):
+    too_large = {
+        "status": "unavailable",
+        "reason": "too_large",
+        "message": "Catchment check unavailable (reason: too_large). The box is 12,345,678 km2, over the terrain limit of 40,000 km2.",
+    }
+    respx.get(SOURCES).mock(
+        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": too_large})
+    )
+    _project()
+    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
+    say = data["say_to_user"]
+    assert say.startswith("Catchment check unavailable (reason: too_large)")
+    assert "over the terrain limit of 40,000 km2" in say and "Draw a smaller box" in say
