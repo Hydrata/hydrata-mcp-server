@@ -690,10 +690,13 @@ def _catchment_words(finding, fetched: bool = False) -> str:
     if not isinstance(finding, dict):
         return ""
     if finding.get("status") == "unavailable" and finding.get("reason") == "too_large":
-        return (
-            f"Catchment check unavailable (reason: too_large): {finding.get('message') or 'the box is over the terrain limit'} "
-            "The box was not compared with the HydroSHEDS catchment. Draw a smaller box to check it."
+        said = str(finding.get("message") or "").strip() or "the box is over the terrain limit."
+        head = (
+            ""
+            if said.startswith("Catchment check unavailable")
+            else "Catchment check unavailable (reason: too_large): "
         )
+        return f"{head}{said} The box was not compared with the HydroSHEDS catchment. Draw a smaller box to check it."
     if finding.get("status") == "unavailable":
         return (
             f"Catchment check unavailable (reason: {finding.get('reason')}), so this box has not been compared with the "
@@ -704,7 +707,11 @@ def _catchment_words(finding, fetched: bool = False) -> str:
         return str(finding.get("message") or "")
     ref = finding.get("reference") or {}
     cite = f"{ref.get('source', 'HydroSHEDS')} {ref.get('version', 'v1')}, {ref.get('grade', 'screening')} grade"
-    if finding.get("box_covers_catchment"):
+    if (
+        finding.get("box_covers_catchment")
+        and not finding.get("entering_river_count")
+        and not finding.get("suggested_box")
+    ):
         return f"This box holds the whole catchment above it: about {area:,.0f} km² ({cite})."
     box_km2 = finding.get("box_area_km2")
     if finding.get("entering_river_count") == 0:

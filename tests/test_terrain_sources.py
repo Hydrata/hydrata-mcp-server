@@ -507,3 +507,31 @@ async def test_list_a_box_over_the_terrain_limit_says_so_in_words(_server):
     say = data["say_to_user"]
     assert say.startswith("Catchment check unavailable (reason: too_large)")
     assert "over the terrain limit of 40,000 km2" in say and "Draw a smaller box" in say
+
+
+@respx.mock
+async def test_list_a_covered_flag_with_entering_rivers_still_names_the_rivers_and_offers_the_box(_server):
+    finding = dict(FINDING, box_covers_catchment=True, entering_river_count=2)
+    respx.get(SOURCES).mock(
+        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": finding})
+    )
+    _project()
+    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
+    say = data["say_to_user"]
+    assert "holds the whole catchment" not in say
+    assert "2 mapped rivers enter" in say and "suggested box" in say
+
+
+@respx.mock
+async def test_list_too_large_says_the_unavailable_words_once(_server):
+    too_large = {
+        "status": "unavailable",
+        "reason": "too_large",
+        "message": "Catchment check unavailable (reason: too_large). The box is 9 km2, over the terrain limit of 4 km2.",
+    }
+    respx.get(SOURCES).mock(
+        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": too_large})
+    )
+    _project()
+    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
+    assert data["say_to_user"].count("Catchment check unavailable") == 1
