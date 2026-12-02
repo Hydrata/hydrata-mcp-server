@@ -399,7 +399,7 @@ async def test_list_a_box_with_no_entering_river_that_is_not_shown_to_hold_the_u
     )
     say = (await _list(_server, finding))["say_to_user"]
     assert say.startswith(
-        "No mapped river enters this box (HydroRIVERS v10, screening grade), but it is not shown to hold"
+        "No mapped river enters this box (HydroRIVERS v10, screening grade), but this box is not shown to hold"
     )
     assert "reaches outside it" in say and "smaller stream than the map shows" in say
     assert "of a catchment" not in say and "suggested box" not in say and " km²" not in say.split("Hydrata")[0]
@@ -1019,8 +1019,98 @@ async def test_D5_an_answer_with_an_interest_that_still_offers_says_why_the_box_
     assert "The suggested box holds the ground upstream of the crossings that flow to the area you drew." in plain
     added = (await _list(_server, _with_interest(**offer, suggested_box_added_by_offer=[40, 41])))["say_to_user"]
     assert (
-        "2 more mapped rivers enter only the larger suggested box (upstream of the listed crossings) and flow to the "
-        "area you drew: the suggested box holds their ground." in added
+        "The suggested box was widened to hold 2 more mapped rivers upstream of the listed crossings (they flow to the "
+        "area you drew)." in added
     )
     none = (await _list(_server, dict(FINDING, **offer)))["say_to_user"]
     assert "holds the ground upstream of the crossings" not in none
+
+
+# ---------------------------------------------------------------------------
+# TASK-4892 seventh fix round: contained rivers, outline caution, edges from all rivers, share and area words
+# ---------------------------------------------------------------------------
+
+NO_RIVER = dict(
+    inflow_river_count=0,
+    entering_river_count=0,
+    inflow_area_km2=None,
+    box_share_of_total_pct=None,
+    entering_rivers=[],
+    no_river_enters=True,
+    box_covers_catchment=False,
+    suggested_box=None,
+)
+
+
+@respx.mock
+async def test_L3_the_contained_count_the_assumed_direction_and_the_edges_from_all_rivers_are_said(_server):
+    finding = dict(
+        FINDING,
+        within_listed_river_count=2,
+        downstream_river_count=1,
+        direction_assumed_count=1,
+        entering_edges=["west", "south"],
+        entering_rivers=FINDING["entering_rivers"][:1],  # the capped list only shows a west river
+    )
+    say = (await _list(_server, finding))["say_to_user"]
+    assert "on its west and south edges" in say
+    assert "2 of the listed rivers join a larger listed river before it enters this box" in say
+    assert "1 mapped crossing of this box lies downstream of another listed crossing" in say
+    assert "The flow direction of 1 crossing is assumed" in say
+
+
+@respx.mock
+async def test_L3_the_assumed_direction_is_said_when_no_river_counts(_server):
+    finding = dict(FINDING, **NO_RIVER, direction_assumed_count=2, not_covered_reason="direction")
+    say = (await _list(_server, finding))["say_to_user"]
+    assert "The flow direction of 2 crossings is assumed" in say
+
+
+@respx.mock
+async def test_L3_the_tiny_stream_only_sentence_does_not_say_it(_server):
+    finding = dict(FINDING, **NO_RIVER, tiny_river_count=1, not_covered_reason="upstream_outside")
+    say = (await _list(_server, finding))["say_to_user"]
+    assert "the ground draining to the streams in it reaches outside it" in say
+    assert ", but it is" not in say and "small stream enters" in say
+
+
+@respx.mock
+async def test_M3_only_the_coarse_outline_passes_the_box_is_a_caution(_server):
+    finding = dict(
+        FINDING,
+        **NO_RIVER,
+        outline_beyond_box=True,
+        outline_beyond_edges=["north", "east"],
+        not_covered_reason="outline_beyond_box",
+    )
+    say = (await _list(_server, finding))["say_to_user"]
+    assert "holds every mapped river that drains to its streams" in say
+    assert "extends a little beyond the box on the north and east edges" in say and "normally fine to proceed" in say
+    assert "not shown to hold" not in say
+
+
+@respx.mock
+async def test_M4_an_inland_sink_is_not_called_covered(_server):
+    finding = dict(FINDING, **NO_RIVER, inland_sink_in_box=True, not_covered_reason="inland_sink")
+    say = (await _list(_server, finding))["say_to_user"]
+    assert "inland sink" in say and "not shown to hold" in say
+
+
+@respx.mock
+async def test_M2_a_tiny_area_and_share_never_read_zero(_server):
+    finding = dict(
+        FINDING,
+        interest=[39.26, -6.82, 39.28, -6.80],
+        interest_area_km2=0.01,
+        box_share_of_total_pct=0.001,
+        box_share_words="under 0.1%",
+    )
+    say = (await _list(_server, finding))["say_to_user"]
+    assert "The area you drew is under 0.1 km²: under 0.1% of it and what those rivers drain together." in say
+    assert "0.0 km²" not in say and "0.0%" not in say
+
+
+@respx.mock
+async def test_L3_the_possible_over_count_is_said(_server):
+    say = (await _list(_server, dict(FINDING, inflow_area_may_overcount=True)))["say_to_user"]
+    assert "may count some ground twice" in say

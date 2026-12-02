@@ -724,6 +724,11 @@ def _km2_words(value: float) -> str:
     return f"{value:,.0f}" if value >= 100 else f"{value:,.1f}"
 
 
+def _km2_text(value: float) -> str:
+    """``value`` km² as a person reads it: "under 0.1 km²" below 0.05 (it would print as "0.0 km²"), else the number and unit."""
+    return "under 0.1 km²" if value < 0.05 else f"{_km2_words(value)} km²"
+
+
 def _share_words(share: float) -> str:
     """A share as a person reads it, from the payload's own value (the server's ``box_share_words`` when it sends it): never
     0.0% for a share above 0, never 100% unless it is exactly 100."""
@@ -802,8 +807,8 @@ def _offer_reason(finding: dict) -> str:
     n = len(added) if isinstance(added, list) else 0
     if n:
         return (
-            f"{n} more mapped {_pl(n, 'river enters', 'rivers enter')} only the larger suggested box (upstream of the listed "
-            f"crossings) and {_pl(n, 'flows', 'flow')} to the area you drew: the suggested box holds {_pl(n, 'its', 'their')} ground."
+            f"The suggested box was widened to hold {n} more mapped {_pl(n, 'river', 'rivers')} upstream of the listed "
+            f"crossings ({_pl(n, 'it flows', 'they flow')} to the area you drew)."
         )
     return "The suggested box holds the ground upstream of the crossings that flow to the area you drew."
 
@@ -877,6 +882,8 @@ def _catchment_parts(finding, fetched: bool = False) -> tuple[str, str]:
     n_partial = int(_num(finding.get("upstream_partial_coverage_count"), 0))
     n_unresolved = int(_num(finding.get("interest_unresolved_count"), 0))
     n_unlocated = int(_num(finding.get("unlocated_river_count"), 0))
+    n_down = int(_num(finding.get("downstream_river_count"), 0))
+    n_within = int(_num(finding.get("within_listed_river_count"), 0))
     inflows = [x for x in finding.get("flagged_inflows") or [] if isinstance(x, dict)]
     interest = bool(finding.get("interest"))
     box_label = "the terrain box" if interest else "this box"
@@ -887,6 +894,32 @@ def _catchment_parts(finding, fetched: bool = False) -> tuple[str, str]:
         margin = (
             f" {_plural_words(n_margin, 'other mapped river enters', 'other mapped rivers enter')} {box_label} but "
             f"{_pl(n_margin, 'does', 'do')} not flow to {drew}: {_pl(n_margin, 'it is', 'they are')} not counted."
+        )
+    # crossings listed but not counted again (re-entry, or a river that joins a larger listed one) are said on every path
+    contained = ""
+    if n_down:
+        contained += (
+            f" {_plural_words(n_down, 'mapped crossing', 'mapped crossings')} of {box_label} {_pl(n_down, 'lies', 'lie')} "
+            f"downstream of another listed crossing (a river that leaves and re-enters {box_label}) and "
+            f"{_pl(n_down, 'is', 'are')} not counted again."
+        )
+    if n_within:
+        contained += (
+            f" {n_within} of the listed rivers {_pl(n_within, 'joins', 'join')} a larger listed river before it enters "
+            f"{box_label}, so {_pl(n_within, 'its', 'their')} ground is already in that river's total and "
+            f"{_pl(n_within, 'is', 'are')} not counted again."
+        )
+    # the direction of a crossing that is only assumed is said on every path
+    assumed = ""
+    if n_assumed:
+        assumed = (
+            f" The flow direction of {n_assumed} {_pl(n_assumed, 'crossing', 'crossings')} is assumed from how the line "
+            "is drawn."
+        )
+    overcount = ""
+    if finding.get("inflow_area_may_overcount"):
+        overcount = (
+            " The total may count some ground twice: the check for rivers that share a flow path could not be finished."
         )
 
     if n_counted == 0 and n_unresolved:
@@ -901,8 +934,9 @@ def _catchment_parts(finding, fetched: bool = False) -> tuple[str, str]:
                 f" {_plural_words(n_tiny, 'stream is', 'streams are')} too small to count and "
                 f"{_pl(n_tiny, 'is', 'are')} listed only."
             )
-        return words + margin, ""
+        return words + margin + contained + assumed, ""
     if n_counted == 0:
+        reason_code = finding.get("not_covered_reason")
         if finding.get("box_covers_catchment") and not finding.get("entering_river_count") and not n_tiny:
             if interest:
                 words = (
@@ -911,31 +945,58 @@ def _catchment_parts(finding, fetched: bool = False) -> tuple[str, str]:
                 )
             else:
                 words = f"No mapped river enters {box_label} (HydroRIVERS v10, screening grade)."
-            return f"{words}{margin}", ""
+            return f"{words}{margin}{assumed}", ""
         enters = f"No mapped river that counts enters {box_label}" if n_tiny else f"No mapped river enters {box_label}"
         if interest:
             enters += f" and flows to {drew}"
         words = enters + " (HydroRIVERS v10, screening grade)"
+        if finding.get("outline_beyond_box") and not n_tiny:
+            # every MAPPED river that drains to the area is inside the box; only the coarse outline passes it: a caution
+            edges = [e for e in finding.get("outline_beyond_edges") or [] if isinstance(e, str)]
+            where = f" on the {_join_and(edges)} {'edge' if len(edges) == 1 else 'edges'}" if edges else ""
+            holds = (
+                f"{box_label[:1].upper() + box_label[1:]} holds every mapped river that drains to {drew}"
+                if interest
+                else f"{box_label[:1].upper() + box_label[1:]} holds every mapped river that drains to its streams"
+            )
+            words += (
+                f". {holds}; the coarse catchment outline (HydroBASINS, screening grade) extends a little beyond the box"
+                f"{where}, so small unmapped ground may drain in. This is normally fine to proceed."
+            )
+            return words + margin + contained + assumed, ""
         if n_tiny:
             words += f"; {_plural_words(n_tiny, 'small stream enters', 'small streams enter')} and {_pl(n_tiny, 'is', 'are')} not counted"
-        message = str(finding.get("message") or "")
-        found = re.search(r"drains to (?:it|the area you drew): (.+?)\.(?: |$)", message)
-        reason = found.group(1) if found else ""
         holds = (
             f"{box_label} is not shown to hold all the ground that drains to {drew}"
             if interest
-            else ("it is not shown to hold all the ground that drains to it")
+            else "this box is not shown to hold all the ground that drains to the streams in it"
         )
-        words += f", but {holds}{': ' + reason if reason else ''}. Water can still enter from a smaller stream than the map shows."
-        return words + margin, ""
+        message = str(finding.get("message") or "")
+        found = re.search(r"drains to (?:the streams in it|it|the area you drew): (.+?)\.(?: |$)", message)
+        reason = _not_covered_reason(reason_code, interest, box_label, drew) or (found.group(1) if found else "")
+        words += f", but {holds}{': ' + reason if reason else ''}."
+        if (
+            reason_code == "upstream_outside"
+            and not finding.get("suggested_box")
+            and "No larger box is offered" in message
+        ):
+            words += f" No larger box is offered: no mapped river is known to carry that ground into {box_label}."
+        elif reason_code != "inland_sink":
+            words += " Water can still enter from a smaller stream than the map shows."
+        return words + margin + contained + assumed, ""
 
     total = _num(finding.get("inflow_area_km2"))
-    sides = sorted({r.get("side") for r in counted if r.get("side")})
+    edges = finding.get("entering_edges")
+    sides = (
+        [e for e in edges if isinstance(e, str)]
+        if isinstance(edges, list)
+        else sorted({r.get("side") for r in counted if r.get("side")})
+    )
     where = f" on its {_join_and(sides)} {'edge' if len(sides) == 1 else 'edges'}" if sides else ""
     flows = f" and {_pl(n_counted, 'flows', 'flow')} to {drew}" if interest else ""
     words = f"{_plural_words(n_counted, 'mapped river enters', 'mapped rivers enter')} {box_label}{where}{flows}"
     if total is not None:
-        words += f", draining about {_km2_words(total)} km² upstream in total"
+        words += f", draining about {_km2_text(total)} upstream in total"
     words += f" ({cite})."
     share = _num(finding.get("box_share_of_total_pct"))
     share_text = finding.get("box_share_words")
@@ -944,7 +1005,7 @@ def _catchment_parts(finding, fetched: bool = False) -> tuple[str, str]:
     own = _num(finding.get("interest_area_km2")) if interest else _num(finding.get("box_area_km2"))
     if share is not None and own is not None:
         words += (
-            f" {'The area you drew' if interest else 'This box'} is {own:,.1f} km²: {share_text} of it and what "
+            f" {'The area you drew' if interest else 'This box'} is {_km2_text(own)}: {share_text} of it and what "
             "those rivers drain together."
         )
     names = [_data(r["name"]) for r in counted if r.get("name")]
@@ -955,7 +1016,7 @@ def _catchment_parts(finding, fetched: bool = False) -> tuple[str, str]:
         if lon is None or lat is None:
             continue
         drains = (
-            f"drains about {_km2_words(km2)} km², too much to extend the terrain to:"
+            f"drains about {_km2_text(km2)}, too much to extend the terrain to:"
             if km2 is not None
             else "is too big to extend the terrain to:"
         )
@@ -971,7 +1032,7 @@ def _catchment_parts(finding, fetched: bool = False) -> tuple[str, str]:
             f" {_plural_words(n_tiny, 'stream is', 'streams are')} too small to count and "
             f"{_pl(n_tiny, 'is', 'are')} listed only."
         )
-    words += margin
+    words += contained + margin
     if n_unresolved:
         words += (
             f" {_plural_words(n_unresolved, 'other mapped river enters', 'other mapped rivers enter')} {box_label} but could "
@@ -984,17 +1045,41 @@ def _catchment_parts(finding, fetched: bool = False) -> tuple[str, str]:
             f"HydroBASINS pieces, so the ground that drains to {_pl(n_unlocated, 'it', 'them')} is counted by the river's "
             "own upstream area only."
         )
-    if n_assumed:
-        words += (
-            f" The flow direction of {n_assumed} {_pl(n_assumed, 'crossing', 'crossings')} is assumed from how the line "
-            "is drawn."
-        )
+    words += assumed
     if n_partial:
         words += (
             f" The ground upstream of {_plural_words(n_partial, 'river', 'rivers')} may be incomplete (near a coast or the "
             "edge of the published data)."
         )
+    words += overcount
     return words, _offer_words(finding, fetched)
+
+
+def _not_covered_reason(code, interest: bool, box_label: str, drew: str) -> str:
+    """Why a box with no mapped river entering is not shown to hold all the ground that drains to it, from the payload's
+    ``not_covered_reason`` (the server's own words); empty when the code is absent or unknown."""
+    return {
+        "coverage": f"{box_label} is not fully inside the published data",
+        "direction": (
+            f"the flow direction of a river at the edge of {box_label} that may flow to {drew} is only assumed"
+            if interest
+            else "the flow direction of a river at the box edge is only assumed"
+        ),
+        "upstream_outside": (
+            f"the ground draining to {drew} reaches outside {box_label}"
+            if interest
+            else "the ground draining to the streams in it reaches outside it"
+        ),
+        "upstream_unknown": (
+            f"the ground draining to {drew} is not known"
+            if interest
+            else "the ground draining to the streams in it is not known"
+        ),
+        "inland_sink": (
+            f"a river ends inside {box_label} at an inland sink; water from it may spread across the lake bed to "
+            + (drew if interest else "the ground you drew")
+        ),
+    }.get(code, "")
 
 
 async def _fetch_finding(project_id: int, box: list[float], interest: list[float] | None) -> dict:
