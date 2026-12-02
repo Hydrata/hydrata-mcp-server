@@ -94,7 +94,8 @@ async def get_design_criteria(
 ) -> str:
     """Read the project's Design criteria: the engineer's design basis for working out flows (the minor and major
     storms as AEP %, the time of concentration formula or 'not set', the runoff coefficients C, the rainfall (IDF)
-    table, the minimum time of concentration, sensitivity, notes, the levels datum) and its warnings. Read them before
+    table, the Minimum time of concentration `min_tc_min`: a shorter time is rounded up to it, usually 5 or 10 min,
+    sensitivity, notes, the levels datum) and its warnings. Read them before
     explaining or working out flows. Reads only: only a person changes the criteria, in the browser; relay the link.
     Each warning carries its subject_type ('design_criteria'), subject_id (the project) and fingerprint: dismiss one you
     have checked with dismiss_warning, under the person's grant.

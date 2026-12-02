@@ -1195,7 +1195,7 @@
           "description": "For undo_drag: the dragged boundary's `drag_id`"
         },
         "kind": {
-          "description": "divide: a new node on the stream of the sub-catchment at lon/lat (it divides there; aim at a stream get_sub_catchments' streams_of gives); merge: two sub-catchments of one node, or one with the one its water runs into (sub_catchment_ids); move_node: node_id to lon/lat; add_forced_point: a node exactly at lon/lat; undo_drag: take back a dragged boundary (drag_id); undo: take back one other edit made by hand (seq, from the read's hand_edits), as the map's Undo last and History do; make_link: PROPOSE that a 'can share water' note (note_id) becomes a link, with a reason: a person accepts it on the map; take_culverts_in: when the read says 'Culverts have changed since these were created.', place the project's culverts as they are now (the draft is made again, its edits by hand kept; after a confirm, a new draft); take_diversions_in: when the read says 'Diversions changed in step 2.', make the sub-catchments again with the line's diversions as they are now, every edit made by hand made again (after a confirm, a new draft). It previews first (preview, default true).",
+          "description": "divide: a new node on the stream of the sub-catchment at lon/lat (it divides there; aim at a stream get_sub_catchments' streams_of gives); merge: two sub-catchments of one node, or one with the one its water runs into (sub_catchment_ids); move_node: node_id to lon/lat; add_forced_point: a node exactly at lon/lat; undo_drag: take back a dragged boundary (drag_id); undo: take back one other edit made by hand (seq, from the read's hand_edits), as the map's Undo last and History do; make_link: PROPOSE that a 'can share water' note (note_id) becomes a link, with a reason: a person accepts it on the map; take_culverts_in: when the read says 'Culverts have changed since these were created.', place the project's culverts as they are now (the draft is made again, its edits by hand kept; after a confirm, a new draft); take_diversions_in: when the read says 'Diversions changed under Catchments.', make the sub-catchments again with the line's diversions as they are now, every edit made by hand made again (after a confirm, a new draft). It previews first (preview, default true).",
           "enum": [
             "divide",
             "merge",
@@ -1437,7 +1437,7 @@
       "readOnlyHint": true,
       "title": "Get the project's design criteria"
     },
-    "description": "Read the project's Design criteria: the engineer's design basis for working out flows (the minor and major\nstorms as AEP %, the time of concentration formula or 'not set', the runoff coefficients C, the rainfall (IDF)\ntable, the minimum time of concentration, sensitivity, notes, the levels datum) and its warnings. Read them before\nexplaining or working out flows. Reads only: only a person changes the criteria, in the browser; relay the link.\nEach warning carries its subject_type ('design_criteria'), subject_id (the project) and fingerprint: dismiss one you\nhave checked with dismiss_warning, under the person's grant.",
+    "description": "Read the project's Design criteria: the engineer's design basis for working out flows (the minor and major\nstorms as AEP %, the time of concentration formula or 'not set', the runoff coefficients C, the rainfall (IDF)\ntable, the Minimum time of concentration `min_tc_min`: a shorter time is rounded up to it, usually 5 or 10 min,\nsensitivity, notes, the levels datum) and its warnings. Read them before\nexplaining or working out flows. Reads only: only a person changes the criteria, in the browser; relay the link.\nEach warning carries its subject_type ('design_criteria'), subject_id (the project) and fingerprint: dismiss one you\nhave checked with dismiss_warning, under the person's grant.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -1462,10 +1462,20 @@
       "readOnlyHint": true,
       "title": "Read the flow estimates of sub-catchments"
     },
-    "description": "Read the flow estimates of a set of sub-catchments: per sub-catchment and per node's total catchment the time of\nconcentration by the formula the engineer chose in the Design criteria (and by the other formulas while the\nsensitivity switch is on), the inputs used, and the Minor and Major Rational peak (Q = C i A / 360, m3/s) with its\nrunoff coefficient, intensity (mm/h) and the rainfall-table rows read; per diversion the arriving peak (peaks\nadded, no routing). `to_set_first` lists what the person must set before any number shows. Show the person the\ntable; never choose a formula, a coefficient or a rainfall table, and never type a value: only the person does, in\nthe browser. Read-only.",
+    "description": "Read the flow estimates of a set of sub-catchments: per sub-catchment and per node's total catchment the time of\nconcentration by the formula the engineer chose in the Design criteria (and by the other formulas while the\nsensitivity switch is on), the inputs used, and the Minor and Major Rational peak (Q = C i A / 360, m3/s) with its\nrunoff coefficient, intensity (mm/h) and the rainfall-table rows read. `tc_min` is the time of concentration\nrounded up to the design criteria's minimum (min_tc_min); `tc_calc_min` is the calculated time when it was rounded\nup (then `tc_raised` is true). Per diversion the arriving peak (peaks\nadded, no routing). `to_set_first` lists what the person must set before any number shows. Show the person the\ntable; never choose a formula, a coefficient or a rainfall table, and never type a value: only the person does, in\nthe browser. Read-only. A big set is read a page at a time: `paging` gives, for `sub_catchments` and `nodes`, the\n`total` rows and the `next_offset` to read next (null on the last page); pass it as `offset` for the next page.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "limit": {
+          "default": 200,
+          "description": "At most this many rows of each table per read; see `paging`",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Start at this row of each table (sub_catchments and nodes); see `paging`",
+          "type": "integer"
+        },
         "project_id": {
           "description": "The project ID",
           "type": "integer"
@@ -1788,7 +1798,7 @@
       "readOnlyHint": true,
       "title": "Wait for and read sub-catchments"
     },
-    "description": "Read sub-catchments. Without sub_catchments_id: the project's sets (of one line, with delineation_id), each with its\nversions. With it: one set, waiting while it is created on cloud compute: its nodes (each with its total catchment's\nfacts; a diverted point says the node its water goes on to, `diverted_to`), sub-catchments (id, label, where its\nlabel sits as `label_point`, the node it drains to, area, facts and its 'can share water' notes with their ids),\nreaches and links with their facts (a diversion's: area arriving, length, fall, slope, drain depth), the dragged\nboundaries and their state (waiting, in the terrain, kept as drawn), the proposals waiting for a person, and\n`sentences` to relay (for example 'The line has run again since these were created.', or 'Diversions changed in\nstep 2. Take the diversions in.', which never holds a confirm). Each fact's unit, definition and source is given\nonce, in `fact_definitions`. Shapes stay on the map, except the outlines you ask for with outlines_of, and the\nstreams a divide goes on with streams_of (aim a divide at one). `timed_out` is normal: read again later. Read-only.",
+    "description": "Read sub-catchments. Without sub_catchments_id: the project's sets (of one line, with delineation_id), each with its\nversions. With it: one set, waiting while it is created on cloud compute: its nodes (each with its total catchment's\nfacts; a diverted point says the node its water goes on to, `diverted_to`), sub-catchments (id, label, where its\nlabel sits as `label_point`, the node it drains to, area, facts and its 'can share water' notes with their ids),\nreaches and links with their facts (a diversion's: area arriving, length, fall, slope, drain depth), the dragged\nboundaries and their state (waiting, in the terrain, kept as drawn), the proposals waiting for a person, and\n`sentences` to relay (for example 'The line has run again since these were created.', or 'Diversions changed\nunder Catchments. Take the diversions in.', which never holds a confirm). Each fact's unit, definition and source is given\nonce, in `fact_definitions`. Shapes stay on the map, except the outlines you ask for with outlines_of, and the\nstreams a divide goes on with streams_of (aim a divide at one). `timed_out` is normal: read again later. Read-only.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
