@@ -199,3 +199,25 @@ async def test_flow_estimates_no_tool_types_a_value_or_changes_the_criteria(_ser
     names = {t.name for t in await _server.mcp.list_tools()}
     assert "get_flow_estimates" in names
     assert not any(n.startswith(("set_", "type_", "write_")) and "flow" in n for n in names)
+
+
+@respx.mock
+async def test_flow_estimates_serves_the_rounded_up_tc_with_what_was_calculated(_server):
+    """TASK-4928: a raised row serves tc_min = the minimum plus tc_calc_min and tc_raised; an unraised row neither."""
+    _mock_project()
+    raised = {
+        **ROW,
+        "tc_min": 5.0,
+        "duration_min": 5.0,
+        "tc_calc_min": 3.21,
+        "tc_raised": True,
+        "tc": {"kirpich": {"tc_min": 5.0, "tc_calc_min": 3.21, "tc_raised": True}},
+        "out_of_range": None,
+    }
+    doc = {**DOC, "sub_catchments": [raised, ROW], "nodes": []}
+    respx.get(FLOWS).mock(return_value=httpx.Response(200, json=doc))
+    data = _tool_json(await _call_as_caller(_server, "get_flow_estimates", {"project_id": 42, "sub_catchments_id": 7}))
+    up, plain = data["sub_catchments"]
+    assert (up["tc_min"], up["duration_min"], up["tc_calc_min"], up["tc_raised"]) == (5.0, 5.0, 3.21, True)
+    assert up["tc_by_formula"] == {"kirpich": 5.0}
+    assert "tc_calc_min" not in plain and "tc_raised" not in plain

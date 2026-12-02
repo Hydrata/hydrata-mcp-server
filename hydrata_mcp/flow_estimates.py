@@ -68,6 +68,9 @@ def _row(row: dict) -> dict:
             inputs=row.get("inputs"),
             peaks=_peaks(row),
         )
+        if row.get("tc_raised"):
+            # TASK-4928: tc_min is already rounded up to the design criteria's minimum; say what was calculated
+            out.update(tc_calc_min=_sig(row.get("tc_calc_min")), tc_raised=True)
         if row.get("out_of_range"):
             out["out_of_range"] = _data(row["out_of_range"])
     if row.get("arriving") is not None:
@@ -142,7 +145,9 @@ async def get_flow_estimates(
     """Read the flow estimates of a set of sub-catchments: per sub-catchment and per node's total catchment the time of
     concentration by the formula the engineer chose in the Design criteria (and by the other formulas while the
     sensitivity switch is on), the inputs used, and the Minor and Major Rational peak (Q = C i A / 360, m3/s) with its
-    runoff coefficient, intensity (mm/h) and the rainfall-table rows read; per diversion the arriving peak (peaks
+    runoff coefficient, intensity (mm/h) and the rainfall-table rows read. `tc_min` is the time of concentration
+    rounded up to the design criteria's minimum (min_tc_min); `tc_calc_min` is the calculated time when it was rounded
+    up (then `tc_raised` is true). Per diversion the arriving peak (peaks
     added, no routing). `to_set_first` lists what the person must set before any number shows. Show the person the
     table; never choose a formula, a coefficient or a rainfall table, and never type a value: only the person does, in
     the browser. Read-only. A big set is read a page at a time: `paging` gives, for `sub_catchments` and `nodes`, the
