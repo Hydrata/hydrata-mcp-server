@@ -271,17 +271,28 @@ async def test_create_levels_datum_mismatch_reaches_say_to_user(_server):
 FINDING = {
     "status": "ok",
     "bbox": [39.254, -6.824, 39.286, -6.791],
+    "interest": None,
     "box_area_km2": 12.9,
-    "box_share_pct": 4.6,
+    "interest_area_km2": None,
+    "box_share_of_total_pct": 4.4,
     "box_covers_catchment": False,
-    "upstream_area_km2": 280.0,
+    "no_river_enters": False,
+    "inflow_area_km2": 280.0,
+    "inflow_river_count": 2,
+    "entering_river_count": 2,
+    "flagged_inflows": [],
+    "tiny_river_count": 0,
+    "margin_river_count": 0,
+    "direction_assumed_count": 0,
+    "upstream_partial_coverage_count": 0,
     "coverage": "full",
-    "reference": {"source": "HydroSHEDS", "version": "v1", "grade": "screening"},
+    "catchment_basis": {"source": "HydroSHEDS", "version": "v1", "grade": "screening"},
     "entering_rivers": [
         {
             "origin": "hydrorivers",
             "source": "HydroRIVERS",
             "side": "west",
+            "role": "drives",
             "name": "Msimbazi River",
             "upstream_area_km2": 263.6,
         },
@@ -289,6 +300,7 @@ FINDING = {
             "origin": "hydrorivers",
             "source": "HydroRIVERS",
             "side": "west",
+            "role": "drives",
             "name": "Ng'ombe River",
             "upstream_area_km2": 12.4,
         },
@@ -306,28 +318,31 @@ UNAVAILABLE = {
 MSIMBAZI = [39.254, -6.824, 39.286, -6.791]
 
 
-@respx.mock
-async def test_list_relays_the_catchment_finding_data_first_and_asks_without_acknowledging(_server):
+async def _list(_server, finding):
     respx.get(SOURCES).mock(
-        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": FINDING})
+        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": finding})
     )
     _project()
-    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
-    assert data["catchment_finding"]["upstream_area_km2"] == 280.0
+    return _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
+
+
+@respx.mock
+async def test_list_relays_the_catchment_finding_data_first_and_asks_without_acknowledging(_server):
+    data = await _list(_server, FINDING)
+    assert data["catchment_finding"]["inflow_area_km2"] == 280.0
     say = data["say_to_user"]
-    assert say.startswith("This box is 12.9 km² of a catchment of about 280 km² (HydroSHEDS v1, screening grade).")
-    assert (
-        "Msimbazi River" in say
-        and "Ng'ombe River" in say
-        and "west edge" in say
-        and "direction not yet verified" in say
+    assert say.startswith(
+        "2 mapped rivers enter this box on its west edge, draining about 280 km² upstream in total "
+        "(HydroSHEDS v1, screening grade). This box is 12.9 km²: 4.4% of it and what those rivers drain together."
     )
+    assert "Msimbazi River" in say and "Ng'ombe River" in say and "direction not yet verified" in say
     assert say.index("Do you have terrain for the upstream area?") < say.index(
         "longitude 38.987 to 39.283, latitude -6.975 to -6.766, about 756 km²"
     )
-    assert " N," not in say and " E," not in say and "2 mapped rivers enter" in say and "Two" not in say
+    assert " N," not in say and " E," not in say and "Two" not in say and "of a catchment of" not in say
     assert "acknowledge" not in say.lower() and "cut" not in say.lower().split()
-    assert data["summary"]["catchment_finding"]["upstream_area_km2"] == 280.0
+    assert data["summary"]["catchment_finding"]["inflow_area_km2"] == 280.0
+    assert data["summary"]["catchment_finding"]["box_share_of_total_pct"] == 4.4
 
 
 @respx.mock
@@ -350,6 +365,54 @@ async def test_list_without_a_finding_is_unchanged(_server):
 
 
 @respx.mock
+async def test_list_a_covered_box_says_only_that(_server):
+    covered = {
+        "status": "ok",
+        "box_covers_catchment": True,
+        "no_river_enters": True,
+        "entering_river_count": 0,
+        "inflow_river_count": 0,
+        "inflow_area_km2": None,
+        "entering_rivers": [],
+        "coverage": "full",
+    }
+    say = (await _list(_server, covered))["say_to_user"]
+    assert say.startswith("No mapped river enters this box (HydroRIVERS v10, screening grade).")
+    assert "drains" not in say and "suggested box" not in say and "not shown" not in say
+
+
+@respx.mock
+async def test_list_a_box_with_no_entering_river_that_is_not_shown_to_hold_the_upstream_says_so(_server):
+    finding = dict(
+        FINDING,
+        box_covers_catchment=False,
+        no_river_enters=True,
+        entering_river_count=0,
+        inflow_river_count=0,
+        inflow_area_km2=None,
+        box_share_of_total_pct=None,
+        entering_rivers=[],
+        suggested_box=None,
+        message="No mapped river enters this box (HydroRIVERS v10, screening grade), but it is not shown to hold all the "
+        "ground that drains to it: the ground draining to the streams in it reaches outside it.",
+    )
+    say = (await _list(_server, finding))["say_to_user"]
+    assert say.startswith(
+        "No mapped river enters this box (HydroRIVERS v10, screening grade), but it is not shown to hold"
+    )
+    assert "reaches outside it" in say and "smaller stream than the map shows" in say
+    assert "of a catchment" not in say and "suggested box" not in say and " km²" not in say.split("Hydrata")[0]
+
+
+@respx.mock
+async def test_list_counts_are_digits(_server):
+    one = dict(FINDING, inflow_river_count=1, entering_river_count=1, entering_rivers=FINDING["entering_rivers"][:1])
+    for finding, words in ((FINDING, "2 mapped rivers enter"), (one, "1 mapped river enters")):
+        say = (await _list(_server, finding))["say_to_user"]
+        assert words in say and "One" not in say and "Two" not in say
+
+
+@respx.mock
 async def test_list_over_the_limits_names_the_external_catchment_option_last(_server):
     over = dict(
         FINDING,
@@ -361,54 +424,102 @@ async def test_list_over_the_limits_names_the_external_catchment_option_last(_se
             "message": "Selected area is 90,000 km². The maximum is 40,000 km². Please draw a smaller box.",
         },
     )
-    respx.get(SOURCES).mock(
-        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": over})
-    )
-    _project()
-    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
-    say = data["say_to_user"]
+    say = (await _list(_server, over))["say_to_user"]
     assert "over the terrain limit" in say and "terrain of the upstream area" in say
     assert "90,000 km²" in say and "40,000 km²" in say and "smaller box" not in say
     assert say.index("terrain of the upstream area") < say.index("external catchment from HydroSHEDS")
 
 
 @respx.mock
-async def test_list_a_box_with_no_entering_river_says_only_that(_server):
-    covered = {
-        "status": "ok",
-        "box_covers_catchment": True,
-        "upstream_area_km2": None,
-        "entering_river_count": 0,
-        "entering_rivers": [],
-        "reference": {"source": "HydroSHEDS", "version": "v1", "grade": "screening", "area_km2": 40.9},
-        "message": "No mapped river enters this box (HydroRIVERS v10, screening grade).",
-    }
-    respx.get(SOURCES).mock(
-        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": covered})
+async def test_list_an_over_limit_river_is_an_inflow_at_its_crossing_and_the_offer_covers_the_others(_server):
+    finding = dict(
+        FINDING,
+        inflow_river_count=2,
+        flagged_inflows=[{"id": 5, "lon": 39.254, "lat": -6.81, "upstream_area_km2": 59000.0}],
+        entering_rivers=[
+            dict(FINDING["entering_rivers"][0], role="inflow", name=None),
+            dict(FINDING["entering_rivers"][1], name=None),
+        ],
     )
-    _project()
-    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
-    say = data["say_to_user"]
-    assert say.startswith("No mapped river enters this box (HydroRIVERS v10, screening grade).")
-    assert "of a catchment" not in say and "suggested box" not in say
+    say = (await _list(_server, finding))["say_to_user"]
+    assert "longitude 39.2540, latitude -6.8100" in say and "59,000 km²" in say
+    assert "model part of the catchment, with an inflow at that crossing" in say
+    assert "I can fetch the suggested box instead" in say
 
 
 @respx.mock
-async def test_list_counts_are_digits(_server):
-    rivers = [{"origin": "hydrorivers", "source": "HydroRIVERS", "side": "west", "name": f"R{i}"} for i in range(3)]
-    one = rivers[:1]
-    for entering, words in ((rivers, "3 mapped rivers enter"), (one, "1 mapped river enters")):
-        respx.get(SOURCES).mock(
-            return_value=httpx.Response(
-                200,
-                json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": dict(FINDING, entering_rivers=entering)},
-            )
-        )
-        _project()
-        data = _tool_json(
-            await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI})
-        )
-        assert words in data["say_to_user"] and "One" not in data["say_to_user"] and "Three" not in data["say_to_user"]
+async def test_list_when_every_river_is_an_inflow_there_is_no_offer_and_the_external_catchment_is_named(_server):
+    finding = dict(
+        FINDING,
+        suggested_box=None,
+        suggested_box_area_km2=None,
+        suggested_box_limits=None,
+        flagged_inflows=[{"id": 5, "lon": 39.254, "lat": -6.81, "upstream_area_km2": 59000.0}],
+        fixes=[
+            {"order": 1, "fix": "own_terrain", "available": True},
+            {"order": 3, "fix": "propose_external_catchment", "available": True},
+        ],
+    )
+    say = (await _list(_server, finding))["say_to_user"]
+    assert (
+        "suggested box" not in say and "external catchment from HydroSHEDS" in say and "inflow at that crossing" in say
+    )
+
+
+@respx.mock
+async def test_list_says_tiny_margin_assumed_and_partial_in_digits_and_adds_the_coverage_caveat(_server):
+    finding = dict(
+        FINDING,
+        tiny_river_count=1,
+        margin_river_count=2,
+        direction_assumed_count=1,
+        upstream_partial_coverage_count=1,
+        coverage="partial",
+        interest=[39.26, -6.82, 39.28, -6.8],
+        interest_area_km2=4.2,
+    )
+    say = (await _list(_server, finding))["say_to_user"]
+    assert "enter the area you drew" in say and "The area you drew is 4.2 km²" in say
+    assert "1 stream is too small to count" in say
+    assert "2 other mapped rivers cross the added margin; it does not flow to your area." in say
+    assert "The flow direction of 1 crossing is assumed" in say and "may be incomplete" in say
+    assert say.count("may be incomplete near a coast") == 1
+
+
+@respx.mock
+async def test_list_a_covered_flag_with_a_partial_coverage_still_carries_the_caveat(_server):
+    covered = {
+        "status": "ok",
+        "box_covers_catchment": True,
+        "no_river_enters": True,
+        "entering_river_count": 0,
+        "inflow_river_count": 0,
+        "entering_rivers": [],
+        "coverage": "partial",
+    }
+    assert "may be incomplete near a coast" in (await _list(_server, covered))["say_to_user"]
+
+
+@respx.mock
+async def test_list_a_box_over_the_terrain_limit_says_so_in_words(_server):
+    too_large = {
+        "status": "unavailable",
+        "reason": "too_large",
+        "message": "Catchment check unavailable (reason: too_large). The box is 12,345,678 km2, over the terrain limit of 40,000 km2.",
+    }
+    say = (await _list(_server, too_large))["say_to_user"]
+    assert say.startswith("Catchment check unavailable (reason: too_large)")
+    assert "over the terrain limit of 40,000 km2" in say and "Draw a smaller box" in say
+    assert say.count("Catchment check unavailable") == 1
+
+
+@respx.mock
+async def test_list_a_no_reference_box_relays_the_server_words(_server):
+    finding = {
+        "status": "no_reference",
+        "message": "No mapped river in this box in HydroRIVERS v10, so there is no catchment to compare it with.",
+    }
+    assert (await _list(_server, finding))["say_to_user"].startswith("No mapped river in this box in HydroRIVERS v10")
 
 
 @respx.mock
@@ -433,9 +544,9 @@ async def test_create_relays_the_finding_and_the_fetch_goes_ahead(_server):
             },
         )
     )
-    assert data["outcome"] == "ready" and data["catchment_finding"]["upstream_area_km2"] == 280.0
+    assert data["outcome"] == "ready" and data["catchment_finding"]["inflow_area_km2"] == 280.0
     say = data["say_to_user"]
-    assert say.startswith("This box is 12.9 km² of a catchment of about 280 km²")
+    assert say.startswith("2 mapped rivers enter this box")
     assert "The fetch for the box you gave has started." in say and "acknowledge" not in say.lower()
 
 
@@ -464,74 +575,3 @@ async def test_create_relays_an_unavailable_check_in_words(_server):
     assert (
         data["say_to_user"].startswith("Catchment check unavailable (reason: timeout)") and data["outcome"] == "ready"
     )
-
-
-@respx.mock
-async def test_list_a_small_box_with_no_entering_river_says_what_is_known_and_offers_the_extend(_server):
-    small = dict(
-        FINDING,
-        box_area_km2=29.3,
-        box_share_pct=71.6,
-        upstream_area_km2=40.9,
-        entering_river_count=0,
-        entering_rivers=[],
-        suggested_box_basis="hydrobasins_piece",
-        reference={"source": "HydroSHEDS", "version": "v1", "grade": "screening", "area_agrees": False},
-    )
-    respx.get(SOURCES).mock(
-        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": small})
-    )
-    _project()
-    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
-    say = data["say_to_user"]
-    assert say.startswith(
-        "No mapped river enters this box, but the stream in it drains about 41 km² and the box is 29.3 km² "
-        "(HydroSHEDS v1, screening grade)."
-    )
-    assert "of a catchment" not in say and "Do you have terrain for the upstream area?" in say
-    assert "may be larger than needed" in say
-
-
-@respx.mock
-async def test_list_a_box_over_the_terrain_limit_says_so_in_words(_server):
-    too_large = {
-        "status": "unavailable",
-        "reason": "too_large",
-        "message": "Catchment check unavailable (reason: too_large). The box is 12,345,678 km2, over the terrain limit of 40,000 km2.",
-    }
-    respx.get(SOURCES).mock(
-        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": too_large})
-    )
-    _project()
-    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
-    say = data["say_to_user"]
-    assert say.startswith("Catchment check unavailable (reason: too_large)")
-    assert "over the terrain limit of 40,000 km2" in say and "Draw a smaller box" in say
-
-
-@respx.mock
-async def test_list_a_covered_flag_with_entering_rivers_still_names_the_rivers_and_offers_the_box(_server):
-    finding = dict(FINDING, box_covers_catchment=True, entering_river_count=2)
-    respx.get(SOURCES).mock(
-        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": finding})
-    )
-    _project()
-    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
-    say = data["say_to_user"]
-    assert "holds the whole catchment" not in say
-    assert "2 mapped rivers enter" in say and "suggested box" in say
-
-
-@respx.mock
-async def test_list_too_large_says_the_unavailable_words_once(_server):
-    too_large = {
-        "status": "unavailable",
-        "reason": "too_large",
-        "message": "Catchment check unavailable (reason: too_large). The box is 9 km2, over the terrain limit of 4 km2.",
-    }
-    respx.get(SOURCES).mock(
-        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": too_large})
-    )
-    _project()
-    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
-    assert data["say_to_user"].count("Catchment check unavailable") == 1

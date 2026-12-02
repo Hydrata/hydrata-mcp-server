@@ -681,11 +681,61 @@ def _limit_numbers(limits: dict) -> str:
     return ""
 
 
+_COVERAGE_CAVEAT = " The check may be incomplete near a coast or the edge of the published data."
+_EXTERNAL = "an external catchment from HydroSHEDS with a hydrograph (their own series or a constant flow)"
+
+
+def _num(value, default=None):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else default
+
+
+def _km2_words(value: float) -> str:
+    return f"{value:,.0f}" if value >= 100 else f"{value:,.1f}"
+
+
+def _plural_words(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def _counted_rivers(finding: dict) -> list[dict]:
+    """The mapped rivers that count toward what drains into the box (an inflow counts; tiny, margin and re-entering ones do not)."""
+    return [
+        r
+        for r in finding.get("entering_rivers") or []
+        if r.get("origin") == "hydrorivers" and r.get("role") in ("drives", "inflow", "unlocated")
+    ]
+
+
+def _offer_words(finding: dict, fetched: bool) -> str:
+    box = finding.get("suggested_box")
+    if not box:
+        fixes = finding.get("fixes") or []
+        external = any(f.get("fix") == "propose_external_catchment" and f.get("available") for f in fixes)
+        if finding.get("flagged_inflows") or external:
+            return f" Ask the user for the terrain of the upstream area, or {_EXTERNAL}."
+        return ""
+    area_sb = _num(finding.get("suggested_box_area_km2"))
+    limits = finding.get("suggested_box_limits") or {}
+    sb = f"longitude {box[0]:g} to {box[2]:g}, latitude {box[1]:g} to {box[3]:g}"
+    if area_sb is not None:
+        sb += f", about {area_sb:,.0f} km²"
+    if limits.get("state") not in (None, "ok"):
+        return (
+            f" The suggested box ({sb}) is over the terrain limit{_limit_numbers(limits)}. Ask the user for the "
+            f"terrain of the upstream area, or {_EXTERNAL}."
+        )
+    if fetched:
+        return f" The fetch for the box you gave has started. Do you have terrain for the upstream area? If not, the suggested box is {sb}."
+    return f" Do you have terrain for the upstream area? If not, I can fetch the suggested box instead: {sb}."
+
+
 def _catchment_words(finding, fetched: bool = False) -> str:
     """The catchment finding (TASK-4892) as words for the agent to say: data first, fixes in order, never an acknowledgement.
 
-    ``fetched``: create_terrain_from_source has already started the fetch for the box it was given (the finding never
-    blocks it). River names are OpenStreetMap text, so they are data. Empty when the server sent no finding.
+    The finding follows the mapped rivers that ENTER the box: each has its own upstream catchment, the inflow total counts a
+    shared catchment once, and the share is the box over the box plus that inflow. Every sentence is keyed off the payload's
+    counts and flags. ``fetched``: create_terrain_from_source has already started the fetch for the box it was given (the
+    finding never blocks it). River names are OpenStreetMap text, so they are data. Empty when the server sent no finding.
     """
     if not isinstance(finding, dict):
         return ""
@@ -702,60 +752,77 @@ def _catchment_words(finding, fetched: bool = False) -> str:
             f"Catchment check unavailable (reason: {finding.get('reason')}), so this box has not been compared with the "
             "HydroSHEDS catchment. The fetch can still go ahead."
         )
-    area = finding.get("upstream_area_km2")
-    if finding.get("status") != "ok" or not isinstance(area, (int, float)):
+    if finding.get("status") != "ok":
         return str(finding.get("message") or "")
-    ref = finding.get("reference") or {}
-    cite = f"{ref.get('source', 'HydroSHEDS')} {ref.get('version', 'v1')}, {ref.get('grade', 'screening')} grade"
-    if (
-        finding.get("box_covers_catchment")
-        and not finding.get("entering_river_count")
-        and not finding.get("suggested_box")
-    ):
-        return f"This box holds the whole catchment above it: about {area:,.0f} km² ({cite})."
-    box_km2 = finding.get("box_area_km2")
-    if finding.get("entering_river_count") == 0:
-        words = (
-            f"No mapped river enters this box, but the stream in it drains about {area:,.0f} km² and the box is "
-            f"{box_km2:,.1f} km² ({cite}). Water can still enter from a smaller stream than the map shows."
+    basis = finding.get("catchment_basis") or {}
+    cite = f"{basis.get('source', 'HydroSHEDS')} {basis.get('version', 'v1')}, {basis.get('grade', 'screening')} grade"
+    caveat = _COVERAGE_CAVEAT if finding.get("coverage") == "partial" else ""
+    counted = _counted_rivers(finding)
+    n_counted = int(_num(finding.get("inflow_river_count"), len(counted)))
+    n_tiny = int(_num(finding.get("tiny_river_count"), 0))
+    n_margin = int(_num(finding.get("margin_river_count"), 0))
+    n_assumed = int(_num(finding.get("direction_assumed_count"), 0))
+    n_partial = int(_num(finding.get("upstream_partial_coverage_count"), 0))
+    inflows = [x for x in finding.get("flagged_inflows") or [] if isinstance(x, dict)]
+    asked = "the area you drew" if finding.get("interest") else "this box"
+
+    if n_counted == 0:
+        if finding.get("box_covers_catchment") and not finding.get("entering_river_count") and not n_tiny:
+            return f"No mapped river enters {asked} (HydroRIVERS v10, screening grade).{caveat}"
+        words = f"No mapped river that counts enters {asked}" if n_tiny else f"No mapped river enters {asked}"
+        words += " (HydroRIVERS v10, screening grade)"
+        if n_tiny:
+            words += f"; {_plural_words(n_tiny, 'small stream enters', 'small streams enter')} and {'is' if n_tiny == 1 else 'are'} not counted"
+        message = str(finding.get("message") or "")
+        reason = message.split("drains to it: ", 1)[1].rstrip(".") if "drains to it: " in message else ""
+        words += (
+            f", but it is not shown to hold all the ground that drains to it{': ' + reason if reason else ''}. "
+            "Water can still enter from a smaller stream than the map shows."
         )
-    else:
-        words = f"This box is {box_km2:,.1f} km² of a catchment of about {area:,.0f} km² ({cite})."
-    rivers = [r for r in finding.get("entering_rivers") or [] if r.get("origin") == "hydrorivers"] or (
-        finding.get("entering_rivers") or []
-    )
-    if rivers:
-        sides = sorted({r.get("side") for r in rivers if r.get("side")})
-        where = f" on its {_join_and(sides)} edge" if len(sides) == 1 else " across its edges"
-        names = [_data(r["name"]) for r in rivers if r.get("name")]
-        count = len(rivers)
-        enters = f"{count} mapped {'rivers enter' if count > 1 else 'river enters'}{where}"
-        if names and len(names) == count:
-            words += f" {enters}: {_join_and(names)} (OpenStreetMap names, direction not yet verified)."
-        else:
-            words += f" {enters}."
-    if finding.get("coverage") == "partial":
-        words += " The check may be incomplete near a coast or the edge of the published data."
-    box = finding.get("suggested_box")
-    if box:
-        area_sb = finding.get("suggested_box_area_km2")
-        limits = finding.get("suggested_box_limits") or {}
-        sb = f"longitude {box[0]:g} to {box[2]:g}, latitude {box[1]:g} to {box[3]:g}, about {area_sb:,.0f} km²"
-        if (
-            finding.get("suggested_box_basis") == "hydrobasins_piece"
-            and (finding.get("reference") or {}).get("area_agrees") is False
-        ):
-            sb += ", drawn from a HydroBASINS piece that may be larger than needed"
-        if limits.get("state") not in (None, "ok"):
-            words += (
-                f" The suggested box ({sb}) is over the terrain limit{_limit_numbers(limits)}. Ask the user for the "
-                "terrain of the upstream area, or an external catchment from HydroSHEDS with a hydrograph (their own series or a constant flow)."
-            )
-        elif fetched:
-            words += f" The fetch for the box you gave has started. Do you have terrain for the upstream area? If not, the suggested box is {sb}."
-        else:
-            words += f" Do you have terrain for the upstream area? If not, I can fetch the suggested box instead: {sb}."
-    return words
+        if n_margin:
+            words += f" {_plural_words(n_margin, 'other mapped river crosses', 'other mapped rivers cross')} the added margin; it does not flow to your area."
+        return words + caveat
+
+    total = _num(finding.get("inflow_area_km2"))
+    sides = sorted({r.get("side") for r in counted if r.get("side")})
+    where = f" on its {_join_and(sides)} {'edge' if len(sides) == 1 else 'edges'}" if sides else ""
+    enters = f"{_plural_words(n_counted, 'mapped river enters', 'mapped rivers enter')} {asked}{where}"
+    words = enters
+    if total is not None:
+        words += f", draining about {_km2_words(total)} km² upstream in total"
+    words += f" ({cite})."
+    share = _num(finding.get("box_share_of_total_pct"))
+    own = _num(finding.get("interest_area_km2")) if finding.get("interest") else _num(finding.get("box_area_km2"))
+    if share is not None and own is not None:
+        words += (
+            f" {'The area you drew' if finding.get('interest') else 'This box'} is {own:,.1f} km²: {share:g}% of it and what "
+            "those rivers drain together."
+        )
+    names = [_data(r["name"]) for r in counted if r.get("name")]
+    if names and len(names) == len(counted):
+        words += f" Named on OpenStreetMap: {_join_and(names)} (direction not yet verified)."
+    for x in inflows:
+        lon, lat, km2 = _num(x.get("lon")), _num(x.get("lat")), _num(x.get("upstream_area_km2"))
+        if lon is None or lat is None:
+            continue
+        drains = (
+            f" drains about {_km2_words(km2)} km², too much to extend the terrain to:"
+            if km2 is not None
+            else " is too big to extend the terrain to:"
+        )
+        words += (
+            f" The river crossing at longitude {lon:.4f}, latitude {lat:.4f}{drains} model part of the catchment, "
+            "with an inflow at that crossing."
+        )
+    if n_tiny:
+        words += f" {_plural_words(n_tiny, 'stream is', 'streams are')} too small to count and {'is' if n_tiny == 1 else 'are'} listed only."
+    if n_margin:
+        words += f" {_plural_words(n_margin, 'other mapped river crosses', 'other mapped rivers cross')} the added margin; it does not flow to your area."
+    if n_assumed:
+        words += f" The flow direction of {_plural_words(n_assumed, 'crossing is', 'crossings are')} assumed from how the line is drawn."
+    if n_partial:
+        words += f" The upstream check of {_plural_words(n_partial, 'crossing', 'crossings')} may be incomplete."
+    return words + caveat + _offer_words(finding, fetched)
 
 
 @_tool("list_terrain_sources")
@@ -779,10 +846,13 @@ async def list_terrain_sources(
     is ok and pass its `key` to create_terrain_from_source. Tell the user which source
     you chose, its resolution, licence and datum (`say_to_user` says it for you).
 
-    `catchment_finding` says whether the box is a whole catchment or part of one (HydroSHEDS v1, screening grade):
-    `upstream_area_km2`, `box_share_pct`, `entering_rivers` (side, crossing, upstream area; OpenStreetMap names, direction
-    unverified), `suggested_box` with the terrain limits checked, and `fixes` in order (the user's own terrain; the suggested
-    box; an external catchment). If its `status` is `unavailable` the check could not be read: the fetch can still go ahead.
+    `catchment_finding` follows the mapped rivers that ENTER the box (HydroSHEDS v1, screening grade): `entering_rivers`
+    (side, crossing, upstream area, role; OpenStreetMap names, direction unverified), `inflow_area_km2` (what they drain in
+    total, a shared catchment counted once), `box_share_of_total_pct` (the box over the box plus that inflow),
+    `flagged_inflows` (a river too big to extend to: model part of the catchment, with an inflow at its crossing),
+    `suggested_box` with the terrain limits checked, and `fixes` in order (the user's own terrain; the suggested box; an
+    external catchment). `box_covers_catchment` is true only when no mapped river enters and the box holds the ground upstream
+    of every river in it. If its `status` is `unavailable` the check could not be read: the fetch can still go ahead.
     `say_to_user` leads with it: tell the user, and ask before fetching the suggested box.
     """
     box = _bbox_args(bbox)
@@ -830,7 +900,8 @@ async def list_terrain_sources(
     }
     if isinstance(finding, dict):
         summary["catchment_finding"] = {
-            k: finding.get(k) for k in ("status", "reason", "upstream_area_km2", "box_share_pct")
+            k: finding.get(k)
+            for k in ("status", "reason", "inflow_area_km2", "box_share_of_total_pct", "entering_river_count")
         }
     await _hand_back(result, project_id, summary, say, panel="inputs")
     return json.dumps(result, indent=2)
@@ -948,7 +1019,8 @@ async def create_terrain_from_source(
     if finding is not None:
         polled["catchment_finding"] = finding
         summary["catchment_finding"] = {
-            k: finding.get(k) for k in ("status", "reason", "upstream_area_km2", "box_share_pct")
+            k: finding.get(k)
+            for k in ("status", "reason", "inflow_area_km2", "box_share_of_total_pct", "entering_river_count")
         }
         catchment = _catchment_words(finding, fetched=True)
         if catchment:
