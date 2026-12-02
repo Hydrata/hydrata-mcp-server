@@ -761,8 +761,10 @@ async def test_L1_grammar_agrees_for_one_and_for_many_everywhere(_server):
         "1 other mapped river enters the terrain box but does not flow to the area you drew: it is not counted." in say
     )
     assert (
-        "1 river could not be followed downstream to the end, so it is counted as flowing to the area you drew." in say
+        "1 other mapped river enters the terrain box but could not be followed to the area you drew, so it is not "
+        "known whether it flows to it: it is not counted." in say
     )
+    assert "counted as flowing" not in say
     assert "1 of the counted rivers is not placed on the HydroBASINS pieces" in say and "drains to it is counted" in say
     assert (
         "The flow direction of 1 crossing is assumed" in say
@@ -784,12 +786,15 @@ async def test_L1_grammar_agrees_for_one_and_for_many_everywhere(_server):
     assert (
         "2 other mapped rivers enter the terrain box but do not flow to the area you drew: they are not counted." in say
     )
-    assert "2 rivers could not be followed downstream to the end, so they are counted" in say
+    assert (
+        "2 other mapped rivers enter the terrain box but could not be followed to the area you drew, so it is not known "
+        "whether they flow to it: they are not counted." in say
+    )
     assert (
         "2 of the counted rivers are not placed on the HydroBASINS pieces" in say and "drains to them is counted" in say
     )
     assert (
-        "The flow direction of 2 crossings are assumed" in say
+        "The flow direction of 2 crossings is assumed" in say
         and "The ground upstream of 2 rivers may be incomplete" in say
     )
 
@@ -938,3 +943,84 @@ async def test_M6_both_terrain_tools_take_an_optional_interest_and_say_when_to_p
         assert "FIRST asked about" in schema["properties"]["interest"]["description"]
     assert "FIRST asked" in tools["list_terrain_sources"]["description"]
     assert "FIRST asked" in tools["create_terrain_from_source"]["description"]
+
+
+@respx.mock
+async def test_D2_a_no_reference_answer_over_partial_coverage_carries_the_coverage_caveat_once(_server):
+    words = "No mapped river in this box in HydroRIVERS v10, so there is no catchment to compare it with."
+    partial = {"status": "no_reference", "message": words, "coverage": "partial"}
+    say = (await _list(_server, partial))["say_to_user"]
+    assert (
+        say.startswith(words)
+        and say.count("The check may be incomplete near a coast or the edge of the published data.") == 1
+    )
+    full = (await _list(_server, {"status": "no_reference", "message": words, "coverage": "full"}))["say_to_user"]
+    assert "may be incomplete" not in full
+    already = {
+        **partial,
+        "message": f"{words} The check may be incomplete near a coast or the edge of the published data.",
+    }
+    assert (await _list(_server, already))["say_to_user"].count("may be incomplete near a coast") == 1
+    unavailable = {"status": "unavailable", "reason": "timeout", "coverage": "partial"}
+    assert "may be incomplete near a coast" not in (await _list(_server, unavailable))["say_to_user"]
+
+
+@respx.mock
+async def test_D3_the_share_words_are_the_payloads_not_a_new_rounding(_server):
+    say = (await _list(_server, _with_interest(box_share_of_total_pct=0.1, box_share_words="0.1%")))["say_to_user"]
+    assert "0.1% of it and what those rivers drain together" in say and "under 0.1%" not in say
+    # a payload without the words (an older server) gets the same words from the same function
+    old = (await _list(_server, _with_interest(box_share_of_total_pct=0.1)))["say_to_user"]
+    assert "0.1% of it" in old
+    for value, words in ((99.9, "99.9%"), (99.951, "over 99.9%"), (0.035, "under 0.1%")):
+        got = (await _list(_server, _with_interest(box_share_of_total_pct=value, box_share_words=words)))["say_to_user"]
+        assert f"{words} of it" in got
+
+
+@respx.mock
+async def test_D1_rivers_that_could_not_be_followed_are_the_main_statement_when_none_is_counted(_server):
+    finding = _with_interest(
+        inflow_river_count=0,
+        inflow_area_km2=None,
+        box_share_of_total_pct=None,
+        box_share_words=None,
+        entering_rivers=[],
+        flagged_inflows=[],
+        interest_unresolved_count=2,
+        margin_river_count=1,
+        suggested_box=None,
+    )
+    say = (await _list(_server, finding))["say_to_user"]
+    assert say.startswith(
+        "2 mapped rivers enter the terrain box but could not be followed to the area you drew, so it is not known "
+        "whether they flow to it: they are not counted."
+    )
+    assert "1 other mapped river enters the terrain box but does not flow" in say
+    assert (
+        "No mapped river enters" not in say
+        and "counted as flowing" not in say
+        and "mapped rivers enter the terrain box and flow" not in say
+    )
+
+
+@respx.mock
+async def test_D5_an_unnamed_flagged_inflow_with_an_interest_says_it_is_on_the_terrain_box_edge(_server):
+    unnamed = _with_interest(flagged_inflows=[{"id": 5, "lon": 39.254, "lat": -6.81, "upstream_area_km2": 59000.0}])
+    say = (await _list(_server, unnamed))["say_to_user"]
+    assert (
+        "The river crossing the terrain box edge at longitude 39.2540, latitude -6.8100 drains about 59,000 km²" in say
+    )
+
+
+@respx.mock
+async def test_D5_an_answer_with_an_interest_that_still_offers_says_why_the_box_is_larger(_server):
+    offer = {"suggested_box": OFFER, "suggested_box_area_km2": 814.0, "suggested_box_limits": {"state": "ok"}}
+    plain = (await _list(_server, _with_interest(**offer, suggested_box_added_by_offer=[])))["say_to_user"]
+    assert "The suggested box holds the ground upstream of the crossings that flow to the area you drew." in plain
+    added = (await _list(_server, _with_interest(**offer, suggested_box_added_by_offer=[40, 41])))["say_to_user"]
+    assert (
+        "2 more mapped rivers enter only the larger suggested box (upstream of the listed crossings) and flow to the "
+        "area you drew: the suggested box holds their ground." in added
+    )
+    none = (await _list(_server, dict(FINDING, **offer)))["say_to_user"]
+    assert "holds the ground upstream of the crossings" not in none

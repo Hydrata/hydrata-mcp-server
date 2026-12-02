@@ -725,7 +725,8 @@ def _km2_words(value: float) -> str:
 
 
 def _share_words(share: float) -> str:
-    """A share as a person reads it: never 0.0% for a share above 0, never 100% unless it is exactly 100."""
+    """A share as a person reads it, from the payload's own value (the server's ``box_share_words`` when it sends it): never
+    0.0% for a share above 0, never 100% unless it is exactly 100."""
     if share >= 100.0:
         return "100%"
     if share < 0.1:
@@ -782,12 +783,29 @@ def _offer_words(finding: dict, fetched: bool) -> str:
             f"terrain of the upstream area, or {_EXTERNAL}."
         )
     drew = _drew_words(finding)
+    reason = _offer_reason(finding)
+    if reason:
+        drew = f"{reason} {drew}"
     if fetched:
         return (
             f" The fetch for the box you gave has started. Do you have terrain for the upstream area? If not, the suggested "
             f"box is {sb}. {drew}"
         )
     return f" Do you have terrain for the upstream area? If not, I can fetch the suggested box instead: {sb}. {drew}"
+
+
+def _offer_reason(finding: dict) -> str:
+    """Why an answer with an area of interest still makes a larger offer (the server's words, mirrored)."""
+    if not finding.get("interest"):
+        return ""
+    added = finding.get("suggested_box_added_by_offer")
+    n = len(added) if isinstance(added, list) else 0
+    if n:
+        return (
+            f"{n} more mapped {_pl(n, 'river enters', 'rivers enter')} only the larger suggested box (upstream of the listed "
+            f"crossings) and {_pl(n, 'flows', 'flow')} to the area you drew: the suggested box holds {_pl(n, 'its', 'their')} ground."
+        )
+    return "The suggested box holds the ground upstream of the crossings that flow to the area you drew."
 
 
 def _drew_words(finding: dict) -> str:
@@ -806,7 +824,21 @@ def _name_of(river: dict) -> str | None:
 
 
 def _catchment_words(finding, fetched: bool = False) -> str:
-    """The catchment finding (TASK-4892) as words for the agent to say: data first, fixes in order, never an acknowledgement.
+    """The catchment finding as words, with the data-coverage caveat added HERE, once, for every status that has a message
+    (a partial-coverage answer never goes without it, whatever the path of the words)."""
+    body, offer = _catchment_parts(finding, fetched)
+    if (
+        isinstance(finding, dict)
+        and finding.get("status") in ("ok", "no_reference")
+        and finding.get("coverage") not in (None, "full")
+        and _COVERAGE_CAVEAT.strip() not in body
+    ):
+        body += _COVERAGE_CAVEAT
+    return body + offer
+
+
+def _catchment_parts(finding, fetched: bool = False) -> tuple[str, str]:
+    """``(words, offer words)`` of the catchment finding (TASK-4892) for the agent to say: data first, fixes in order, never an acknowledgement.
 
     The finding follows the mapped rivers that ENTER the box: each has its own upstream catchment, the inflow total counts a
     shared catchment once, and the share is the box over the box plus that inflow. With an area of interest (`interest`) the
@@ -816,7 +848,7 @@ def _catchment_words(finding, fetched: bool = False) -> str:
     server sent no finding.
     """
     if not isinstance(finding, dict):
-        return ""
+        return "", ""
     if finding.get("status") == "unavailable" and finding.get("reason") == "too_large":
         said = str(finding.get("message") or "").strip() or "the box is over the terrain limit."
         head = (
@@ -824,17 +856,19 @@ def _catchment_words(finding, fetched: bool = False) -> str:
             if said.startswith("Catchment check unavailable")
             else "Catchment check unavailable (reason: too_large): "
         )
-        return f"{head}{said} The box was not compared with the HydroSHEDS catchment. Draw a smaller box to check it."
+        return (
+            f"{head}{said} The box was not compared with the HydroSHEDS catchment. Draw a smaller box to check it.",
+            "",
+        )
     if finding.get("status") == "unavailable":
         return (
             f"Catchment check unavailable (reason: {finding.get('reason')}), so this box has not been compared with the "
             "HydroSHEDS catchment. The fetch can still go ahead."
-        )
+        ), ""
     if finding.get("status") != "ok":
-        return str(finding.get("message") or "")
+        return str(finding.get("message") or ""), ""
     basis = finding.get("catchment_basis") or {}
     cite = f"{basis.get('source', 'HydroSHEDS')} {basis.get('version', 'v1')}, {basis.get('grade', 'screening')} grade"
-    caveat = _COVERAGE_CAVEAT if finding.get("coverage") == "partial" else ""
     counted = _counted_rivers(finding)
     n_counted = int(_num(finding.get("inflow_river_count"), len(counted)))
     n_tiny = int(_num(finding.get("tiny_river_count"), 0))
@@ -855,6 +889,19 @@ def _catchment_words(finding, fetched: bool = False) -> str:
             f"{_pl(n_margin, 'does', 'do')} not flow to {drew}: {_pl(n_margin, 'it is', 'they are')} not counted."
         )
 
+    if n_counted == 0 and n_unresolved:
+        # rivers that could not be followed are the main statement: nothing is said about rivers that "flow to" the area
+        words = (
+            f"{_plural_words(n_unresolved, 'mapped river enters', 'mapped rivers enter')} {box_label} but could not be "
+            f"followed to {drew}, so it is not known whether {_pl(n_unresolved, 'it flows', 'they flow')} to it: "
+            f"{_pl(n_unresolved, 'it is', 'they are')} not counted."
+        )
+        if n_tiny:
+            words += (
+                f" {_plural_words(n_tiny, 'stream is', 'streams are')} too small to count and "
+                f"{_pl(n_tiny, 'is', 'are')} listed only."
+            )
+        return words + margin, ""
     if n_counted == 0:
         if finding.get("box_covers_catchment") and not finding.get("entering_river_count") and not n_tiny:
             if interest:
@@ -864,7 +911,7 @@ def _catchment_words(finding, fetched: bool = False) -> str:
                 )
             else:
                 words = f"No mapped river enters {box_label} (HydroRIVERS v10, screening grade)."
-            return f"{words}{margin}{caveat}"
+            return f"{words}{margin}", ""
         enters = f"No mapped river that counts enters {box_label}" if n_tiny else f"No mapped river enters {box_label}"
         if interest:
             enters += f" and flows to {drew}"
@@ -880,7 +927,7 @@ def _catchment_words(finding, fetched: bool = False) -> str:
             else ("it is not shown to hold all the ground that drains to it")
         )
         words += f", but {holds}{': ' + reason if reason else ''}. Water can still enter from a smaller stream than the map shows."
-        return words + margin + caveat
+        return words + margin, ""
 
     total = _num(finding.get("inflow_area_km2"))
     sides = sorted({r.get("side") for r in counted if r.get("side")})
@@ -891,10 +938,13 @@ def _catchment_words(finding, fetched: bool = False) -> str:
         words += f", draining about {_km2_words(total)} km² upstream in total"
     words += f" ({cite})."
     share = _num(finding.get("box_share_of_total_pct"))
+    share_text = finding.get("box_share_words")
+    if not isinstance(share_text, str) and share is not None:
+        share_text = _share_words(share)
     own = _num(finding.get("interest_area_km2")) if interest else _num(finding.get("box_area_km2"))
     if share is not None and own is not None:
         words += (
-            f" {'The area you drew' if interest else 'This box'} is {own:,.1f} km²: {_share_words(share)} of it and what "
+            f" {'The area you drew' if interest else 'This box'} is {own:,.1f} km²: {share_text} of it and what "
             "those rivers drain together."
         )
     names = [_data(r["name"]) for r in counted if r.get("name")]
@@ -913,7 +963,7 @@ def _catchment_words(finding, fetched: bool = False) -> str:
         subject = (
             f"{name} crosses {'the terrain box edge ' if interest else ''}at longitude {lon:.4f}, latitude {lat:.4f} and "
             if name
-            else f"The river crossing at longitude {lon:.4f}, latitude {lat:.4f} "
+            else f"The river crossing {'the terrain box edge ' if interest else ''}at longitude {lon:.4f}, latitude {lat:.4f} "
         )
         words += f" {subject}{drains} model part of the catchment, with an inflow at that crossing."
     if n_tiny:
@@ -924,8 +974,9 @@ def _catchment_words(finding, fetched: bool = False) -> str:
     words += margin
     if n_unresolved:
         words += (
-            f" {_plural_words(n_unresolved, 'river', 'rivers')} could not be followed downstream to the end, so "
-            f"{_pl(n_unresolved, 'it is', 'they are')} counted as flowing to {drew}."
+            f" {_plural_words(n_unresolved, 'other mapped river enters', 'other mapped rivers enter')} {box_label} but could "
+            f"not be followed to {drew}, so it is not known whether {_pl(n_unresolved, 'it flows', 'they flow')} to it: "
+            f"{_pl(n_unresolved, 'it is', 'they are')} not counted."
         )
     if n_unlocated:
         words += (
@@ -935,7 +986,7 @@ def _catchment_words(finding, fetched: bool = False) -> str:
         )
     if n_assumed:
         words += (
-            f" The flow direction of {_plural_words(n_assumed, 'crossing is', 'crossings are')} assumed from how the line "
+            f" The flow direction of {n_assumed} {_pl(n_assumed, 'crossing', 'crossings')} is assumed from how the line "
             "is drawn."
         )
     if n_partial:
@@ -943,7 +994,7 @@ def _catchment_words(finding, fetched: bool = False) -> str:
             f" The ground upstream of {_plural_words(n_partial, 'river', 'rivers')} may be incomplete (near a coast or the "
             "edge of the published data)."
         )
-    return words + caveat + _offer_words(finding, fetched)
+    return words, _offer_words(finding, fetched)
 
 
 async def _fetch_finding(project_id: int, box: list[float], interest: list[float] | None) -> dict:
