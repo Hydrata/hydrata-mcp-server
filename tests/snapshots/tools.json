@@ -739,7 +739,7 @@
       "readOnlyHint": false,
       "title": "Fetch terrain from a Hydrata source"
     },
-    "description": "Have Hydrata fetch a terrain from one of its own sources, then wait for the import (like get_terrain).\n\nNever fetch terrain from outside Hydrata where a Hydrata source covers the site;\nif none does, the person uploads their own DEM in the project map.\n\nUse a `key` from list_terrain_sources. Hydrata fetches, reprojects and publishes the\nDEM and seeds the project's default input rows; the DEM's datum is stamped by the source.\nThe result is get_terrain's envelope (`outcome` ready | error | timed_out, `terrain`,\n`polls`) plus `terrain_source`: the source's `key`, `name`, `resolution_m`, `licence`,\n`credit` and `vertical_datum`. `timed_out` is normal for a large area: keep calling\nget_terrain(project_id, terrain_id). `catchment_finding` is the same finding as list_terrain_sources gives\nfor the box (it never blocks the fetch). A refusal (the box is over the source's size cap,\nthe source has no data there, an unknown source) comes back as `outcome: refused`\nwith the reason in `say_to_user` and nothing is created.",
+    "description": "Have Hydrata fetch a terrain from one of its own sources, then wait for the import (like get_terrain).\n\nNever fetch terrain from outside Hydrata where a Hydrata source covers the site;\nif none does, the person uploads their own DEM in the project map.\n\nUse a `key` from list_terrain_sources. Hydrata fetches, reprojects and publishes the\nDEM and seeds the project's default input rows; the DEM's datum is stamped by the source.\nThe result is get_terrain's envelope (`outcome` ready | error | timed_out, `terrain`,\n`polls`) plus `terrain_source`: the source's `key`, `name`, `resolution_m`, `licence`,\n`credit` and `vertical_datum`. `timed_out` is normal for a large area: keep calling\nget_terrain(project_id, terrain_id). `catchment_finding` is the same finding as list_terrain_sources gives\nfor the box (it never blocks the fetch; it is fetched from its own endpoint while the import runs). When the box is\na SUGGESTED (larger) box from a finding, pass the box you were FIRST asked about as `interest`: the finding is\njudged for that area. A refusal (the box is over the source's size cap,\nthe source has no data there, an unknown source) comes back as `outcome: refused`\nwith the reason in `say_to_user` and nothing is created.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -749,6 +749,21 @@
             "type": "number"
           },
           "type": "array"
+        },
+        "interest": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "OPTIONAL. The box the user FIRST asked about, [min_lon, min_lat, max_lon, max_lat], inside `bbox`. Leave it out the first time. When you fetch a SUGGESTED (larger) box from a catchment finding, pass the suggested box as `bbox` and the box you were first asked about as `interest`: the check is then judged for that area, so rivers that enter the larger box but do not flow to it are not counted."
         },
         "levels_datum": {
           "description": "REQUIRED. The datum the PERSON'S levels (study, survey, tailwater) are on: `AHD`, `NAVD88`, `Ordnance Datum Newlyn`, or an EPSG vertical code such as `EPSG:5711`. Ask the user; never guess. Recorded on the project, NOT as the terrain's own datum.",
@@ -2164,7 +2179,7 @@
       "readOnlyHint": true,
       "title": "List the terrain Hydrata can fetch for a site"
     },
-    "description": "List the terrain Hydrata can fetch for a site, finest resolution first.\n\nNever fetch terrain from outside Hydrata (another DEM service or download)\nwhere a Hydrata source covers the site: call this first. Each source row has `key`,\n`name`, `resolution_m`, `coverage_pct` (share of your box it has data for),\n`cap` (`state` ok | too_large, the area and the maximum, and a plain `message`\nwhen too large), `vertical_datum`, `credit` and `licence`. Only sources with some\ncoverage appear: Copernicus GLO-30 (30 m, worldwide) always, and finer regional\nLiDAR such as Geoscience Australia 5 m where it has data. Pick one whose `cap.state`\nis ok and pass its `key` to create_terrain_from_source. Tell the user which source\nyou chose, its resolution, licence and datum (`say_to_user` says it for you).\n\n`catchment_finding` follows the mapped rivers that ENTER the box (HydroSHEDS v1, screening grade): `entering_rivers`\n(side, crossing, upstream area, role; OpenStreetMap names, direction unverified), `inflow_area_km2` (what they drain in\ntotal, a shared catchment counted once), `box_share_of_total_pct` (the box over the box plus that inflow),\n`flagged_inflows` (a river too big to extend to: model part of the catchment, with an inflow at its crossing),\n`suggested_box` with the terrain limits checked, and `fixes` in order (the user's own terrain; the suggested box; an\nexternal catchment). `box_covers_catchment` is true only when no mapped river enters and the box holds the ground upstream\nof every river in it. If its `status` is `unavailable` the check could not be read: the fetch can still go ahead.\n`say_to_user` leads with it: tell the user, and ask before fetching the suggested box.",
+    "description": "List the terrain Hydrata can fetch for a site, finest resolution first.\n\nNever fetch terrain from outside Hydrata (another DEM service or download)\nwhere a Hydrata source covers the site: call this first. Each source row has `key`,\n`name`, `resolution_m`, `coverage_pct` (share of your box it has data for),\n`cap` (`state` ok | too_large, the area and the maximum, and a plain `message`\nwhen too large), `vertical_datum`, `credit` and `licence`. Only sources with some\ncoverage appear: Copernicus GLO-30 (30 m, worldwide) always, and finer regional\nLiDAR such as Geoscience Australia 5 m where it has data. Pick one whose `cap.state`\nis ok and pass its `key` to create_terrain_from_source. Tell the user which source\nyou chose, its resolution, licence and datum (`say_to_user` says it for you).\n\n`catchment_finding` follows the mapped rivers that ENTER the box (HydroSHEDS v1, screening grade): `entering_rivers`\n(side, crossing, upstream area, role; OpenStreetMap names, direction unverified), `inflow_area_km2` (what they drain in\ntotal, a shared catchment counted once), `box_share_of_total_pct` (the box over the box plus that inflow),\n`flagged_inflows` (a river too big to extend to: model part of the catchment, with an inflow at its crossing),\n`suggested_box` with the terrain limits checked, and `fixes` in order (the user's own terrain; the suggested box; an\nexternal catchment). `box_covers_catchment` is true only when no mapped river enters and the box holds the ground upstream\nof every river in it. If its `status` is `unavailable` the check could not be read: the fetch can still go ahead.\n`say_to_user` leads with it: tell the user, and ask before fetching the suggested box.\n\nThe finding is fetched in a second request, after the list (it can take several seconds); if that request fails\nor times out the list is still returned and `say_to_user` says once \"Catchment check unavailable\". When you fetch a\nsuggested box, pass it as `bbox` and the box you were FIRST asked about as `interest` (here and in\ncreate_terrain_from_source): the finding is then judged for that area (\"the area you drew\") inside the terrain box,\nand a river that enters the larger box but does not flow to the area drawn is not counted.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -2174,6 +2189,21 @@
             "type": "number"
           },
           "type": "array"
+        },
+        "interest": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "OPTIONAL. The box the user FIRST asked about, [min_lon, min_lat, max_lon, max_lat], inside `bbox`. Leave it out the first time. When you fetch a SUGGESTED (larger) box from a catchment finding, pass the suggested box as `bbox` and the box you were first asked about as `interest`: the check is then judged for that area, so rivers that enter the larger box but do not flow to it are not counted."
         },
         "project_id": {
           "description": "The project ID (the key needs Contributor rights on it)",

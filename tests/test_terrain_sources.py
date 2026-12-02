@@ -17,6 +17,8 @@ pytestmark = pytest.mark.asyncio
 
 SULLIVANS = [149.105, -35.285, 149.135, -35.255]
 SOURCES = f"{BASE}/projects/1114/terrain/sources/"
+FINDING_URL = f"{BASE}/projects/1114/terrain/catchment-finding/"
+PENDING = {"status": "pending", "url": "/api/v2/anuga/projects/1114/terrain/catchment-finding/?bbox=1,2,3,4"}
 CREATE = f"{BASE}/projects/1114/terrain/create-from-bbox/"
 
 GA = {
@@ -318,12 +320,15 @@ UNAVAILABLE = {
 MSIMBAZI = [39.254, -6.824, 39.286, -6.791]
 
 
-async def _list(_server, finding):
+async def _list(_server, finding, **extra):
+    """The list answers fast with a pending marker; the finding comes from its own endpoint."""
     respx.get(SOURCES).mock(
-        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": finding})
+        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": PENDING})
     )
+    respx.get(FINDING_URL).mock(return_value=httpx.Response(200, json=finding))
     _project()
-    return _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
+    args = {"project_id": 1114, "bbox": MSIMBAZI, **extra}
+    return _tool_json(await _call_as_caller(_server, "list_terrain_sources", args))
 
 
 @respx.mock
@@ -337,7 +342,7 @@ async def test_list_relays_the_catchment_finding_data_first_and_asks_without_ack
     )
     assert "Msimbazi River" in say and "Ng'ombe River" in say and "direction not yet verified" in say
     assert say.index("Do you have terrain for the upstream area?") < say.index(
-        "longitude 38.987 to 39.283, latitude -6.975 to -6.766, about 756 km²"
+        "longitude 38.98700 to 39.28300, latitude -6.97500 to -6.76600, about 756 km²"
     )
     assert " N," not in say and " E," not in say and "Two" not in say and "of a catchment of" not in say
     assert "acknowledge" not in say.lower() and "cut" not in say.lower().split()
@@ -347,11 +352,7 @@ async def test_list_relays_the_catchment_finding_data_first_and_asks_without_ack
 
 @respx.mock
 async def test_list_says_catchment_check_unavailable_and_the_fetch_can_go_ahead(_server):
-    respx.get(SOURCES).mock(
-        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": UNAVAILABLE})
-    )
-    _project()
-    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
+    data = await _list(_server, UNAVAILABLE)
     assert data["say_to_user"].startswith("Catchment check unavailable (reason: timeout)")
     assert "fetch can still go ahead" in data["say_to_user"] and data["outcome"] == "listed"
 
@@ -479,9 +480,13 @@ async def test_list_says_tiny_margin_assumed_and_partial_in_digits_and_adds_the_
         interest_area_km2=4.2,
     )
     say = (await _list(_server, finding))["say_to_user"]
-    assert "enter the area you drew" in say and "The area you drew is 4.2 km²" in say
+    assert "enter the terrain box on its west edge and flow to the area you drew" in say
+    assert "The area you drew is 4.2 km²" in say
     assert "1 stream is too small to count" in say
-    assert "2 other mapped rivers cross the added margin; it does not flow to your area." in say
+    assert (
+        "2 other mapped rivers enter the terrain box but do not flow to the area you drew: they are not counted." in say
+    )
+    assert "this box" not in say and "your area" not in say
     assert "The flow direction of 1 crossing is assumed" in say and "may be incomplete" in say
     assert say.count("may be incomplete near a coast") == 1
 
@@ -525,8 +530,9 @@ async def test_list_a_no_reference_box_relays_the_server_words(_server):
 @respx.mock
 async def test_create_relays_the_finding_and_the_fetch_goes_ahead(_server):
     respx.post(CREATE).mock(
-        return_value=httpx.Response(202, json=dict(_terrain("creating"), catchment_finding=FINDING))
+        return_value=httpx.Response(202, json=dict(_terrain("creating"), catchment_finding=PENDING))
     )
+    respx.get(FINDING_URL).mock(return_value=httpx.Response(200, json=FINDING))
     respx.get(f"{BASE}/projects/1114/terrain/55/").mock(return_value=httpx.Response(200, json=_terrain("ready")))
     respx.get(SOURCES).mock(return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP]}))
     _project()
@@ -553,8 +559,9 @@ async def test_create_relays_the_finding_and_the_fetch_goes_ahead(_server):
 @respx.mock
 async def test_create_relays_an_unavailable_check_in_words(_server):
     respx.post(CREATE).mock(
-        return_value=httpx.Response(202, json=dict(_terrain("creating"), catchment_finding=UNAVAILABLE))
+        return_value=httpx.Response(202, json=dict(_terrain("creating"), catchment_finding=PENDING))
     )
+    respx.get(FINDING_URL).mock(return_value=httpx.Response(200, json=UNAVAILABLE))
     respx.get(f"{BASE}/projects/1114/terrain/55/").mock(return_value=httpx.Response(200, json=_terrain("ready")))
     respx.get(SOURCES).mock(return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP]}))
     _project()
@@ -575,3 +582,359 @@ async def test_create_relays_an_unavailable_check_in_words(_server):
     assert (
         data["say_to_user"].startswith("Catchment check unavailable (reason: timeout)") and data["outcome"] == "ready"
     )
+
+
+# ---------------------------------------------------------------------------
+# TASK-4892 fifth round (M3, M4, M6, L1, L2, L5, L6, f): interest, words, grammar, the separate finding call
+# ---------------------------------------------------------------------------
+
+DREW = [39.26, -6.82, 39.28, -6.8]
+OFFER = [38.98244, -6.97953, 39.28786, -6.76157]
+
+
+def _with_interest(**kw):
+    return dict(FINDING, interest=DREW, interest_area_km2=4.2, **kw)
+
+
+@respx.mock
+async def test_list_sends_the_interest_to_the_list_and_the_finding_endpoint(_server):
+    sources = respx.get(SOURCES).mock(
+        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": PENDING})
+    )
+    finding = respx.get(FINDING_URL).mock(return_value=httpx.Response(200, json=_with_interest()))
+    _project()
+    data = _tool_json(
+        await _call_as_caller(
+            _server, "list_terrain_sources", {"project_id": 1114, "bbox": OFFER, "interest": MSIMBAZI}
+        )
+    )
+    assert sources.calls[0].request.url.params["interest"] == "39.254,-6.824,39.286,-6.791"
+    assert sources.calls[0].request.url.params["bbox"] == "38.98244,-6.97953,39.28786,-6.76157"  # no digit dropped
+    assert finding.calls[0].request.url.params["interest"] == "39.254,-6.824,39.286,-6.791"
+    assert finding.calls[0].request.url.params["bbox"] == "38.98244,-6.97953,39.28786,-6.76157"
+    assert data["interest"] == MSIMBAZI
+
+
+@respx.mock
+async def test_list_without_an_interest_sends_none(_server):
+    sources = respx.get(SOURCES).mock(
+        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": PENDING})
+    )
+    finding = respx.get(FINDING_URL).mock(return_value=httpx.Response(200, json=FINDING))
+    _project()
+    await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI})
+    assert (
+        "interest" not in sources.calls[0].request.url.params and "interest" not in finding.calls[0].request.url.params
+    )
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "interest", [[1, 2, 3], [39.28, -6.82, 39.26, -6.8], [39.0, -6.82, 39.28, -6.8], [39.27, -6.82, 39.27, -6.8]]
+)
+async def test_list_refuses_a_bad_or_outside_interest_without_a_request(_server, interest):
+    route = respx.get(SOURCES).mock(return_value=httpx.Response(200, json={"sources": []}))
+    _project()
+    err = _tool_error_text(
+        await _call_as_caller(
+            _server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI, "interest": interest}
+        )
+    )
+    assert "interest must be" in err and "Nothing was sent" in err
+    assert not route.called
+
+
+@respx.mock
+async def test_list_the_finding_is_one_extra_call_with_a_longer_timeout_than_the_servers(_server):
+    from hydrata_mcp import terrain
+
+    assert terrain.FINDING_TIMEOUT_SECONDS > 10.0  # a little above CATCHMENT_FINDING_TIMEOUT_S (10 s)
+    data = await _list(_server, FINDING)
+    assert sum(1 for c in respx.calls if "catchment-finding" in str(c.request.url)) == 1
+    assert data["catchment_finding"]["status"] == "ok"
+
+
+@respx.mock
+@pytest.mark.parametrize("failure", ["timeout", "connect", 500, 404])
+async def test_list_is_still_returned_when_the_finding_call_fails_and_says_unavailable_once(_server, failure):
+    respx.get(SOURCES).mock(
+        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": PENDING})
+    )
+    if failure == "timeout":
+        respx.get(FINDING_URL).mock(side_effect=httpx.ReadTimeout("slow"))
+    elif failure == "connect":
+        respx.get(FINDING_URL).mock(side_effect=httpx.ConnectError("down"))
+    else:
+        respx.get(FINDING_URL).mock(return_value=httpx.Response(failure, json={}))
+    _project()
+    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
+    assert data["outcome"] == "listed" and data["count"] == 1
+    say = data["say_to_user"]
+    assert say.count("Catchment check unavailable") == 1 and "fetch can still go ahead" in say
+    assert data["catchment_finding"]["status"] == "unavailable"
+
+
+@respx.mock
+async def test_list_an_old_server_that_sends_the_finding_inline_is_not_asked_again(_server):
+    respx.get(SOURCES).mock(
+        return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP], "catchment_finding": FINDING})
+    )
+    finding = respx.get(FINDING_URL).mock(return_value=httpx.Response(200, json=FINDING))
+    _project()
+    data = _tool_json(await _call_as_caller(_server, "list_terrain_sources", {"project_id": 1114, "bbox": MSIMBAZI}))
+    assert not finding.called and data["say_to_user"].startswith("2 mapped rivers enter this box")
+
+
+@respx.mock
+async def test_M3_the_margin_count_is_said_when_the_box_is_covered_for_the_area_drawn(_server):
+    covered = {
+        "status": "ok",
+        "interest": DREW,
+        "box_covers_catchment": True,
+        "no_river_enters": True,
+        "entering_river_count": 0,
+        "inflow_river_count": 0,
+        "margin_river_count": 5,
+        "entering_rivers": [],
+        "coverage": "full",
+    }
+    say = (await _list(_server, covered))["say_to_user"]
+    assert say.startswith(
+        "No mapped river enters the terrain box and flows to the area you drew (HydroRIVERS v10, screening grade), and the "
+        "terrain box holds all the ground that drains to the area you drew."
+    )
+    assert (
+        "5 other mapped rivers enter the terrain box but do not flow to the area you drew: they are not counted." in say
+    )
+
+
+@respx.mock
+async def test_M3_the_margin_count_is_said_on_the_not_shown_path_too(_server):
+    finding = dict(
+        _with_interest(margin_river_count=1),
+        box_covers_catchment=False,
+        no_river_enters=True,
+        entering_river_count=0,
+        inflow_river_count=0,
+        inflow_area_km2=None,
+        entering_rivers=[],
+        suggested_box=None,
+        message="No mapped river enters the terrain box and flows to the area you drew (HydroRIVERS v10, screening grade), "
+        "but the terrain box is not shown to hold all the ground that drains to the area you drew: the ground draining "
+        "to the area you drew reaches outside the terrain box. More words.",
+    )
+    say = (await _list(_server, finding))["say_to_user"]
+    assert "reaches outside the terrain box" in say and "More words" not in say
+    assert (
+        "1 other mapped river enters the terrain box but does not flow to the area you drew: it is not counted." in say
+    )
+
+
+@respx.mock
+async def test_M4_a_share_is_under_0_1_or_over_99_9_never_0_0_or_100(_server):
+    small = (await _list(_server, _with_interest(box_share_of_total_pct=0.035)))["say_to_user"]
+    assert "under 0.1% of it" in small and "0.0%" not in small and "0.035" not in small
+    big = (await _list(_server, dict(FINDING, box_share_of_total_pct=99.96)))["say_to_user"]
+    assert "over 99.9% of it" in big and "100% of it" not in big
+    exact = (await _list(_server, dict(FINDING, box_share_of_total_pct=100.0)))["say_to_user"]
+    assert "100% of it" in exact
+
+
+@respx.mock
+async def test_L1_grammar_agrees_for_one_and_for_many_everywhere(_server):
+    one = dict(
+        _with_interest(),
+        inflow_river_count=1,
+        entering_river_count=1,
+        entering_rivers=FINDING["entering_rivers"][:1],
+        tiny_river_count=1,
+        margin_river_count=1,
+        direction_assumed_count=1,
+        upstream_partial_coverage_count=1,
+        interest_unresolved_count=1,
+        unlocated_river_count=1,
+    )
+    say = (await _list(_server, one))["say_to_user"]
+    assert "1 mapped river enters the terrain box on its west edge and flows to the area you drew" in say
+    assert "1 stream is too small to count and is listed only." in say
+    assert (
+        "1 other mapped river enters the terrain box but does not flow to the area you drew: it is not counted." in say
+    )
+    assert (
+        "1 river could not be followed downstream to the end, so it is counted as flowing to the area you drew." in say
+    )
+    assert "1 of the counted rivers is not placed on the HydroBASINS pieces" in say and "drains to it is counted" in say
+    assert (
+        "The flow direction of 1 crossing is assumed" in say
+        and "The ground upstream of 1 river may be incomplete" in say
+    )
+    many = dict(
+        one,
+        inflow_river_count=3,
+        tiny_river_count=2,
+        margin_river_count=2,
+        direction_assumed_count=2,
+        upstream_partial_coverage_count=2,
+        interest_unresolved_count=2,
+        unlocated_river_count=2,
+    )
+    say = (await _list(_server, many))["say_to_user"]
+    assert "3 mapped rivers enter the terrain box" in say and "and flow to the area you drew" in say
+    assert "2 streams are too small to count and are listed only." in say
+    assert (
+        "2 other mapped rivers enter the terrain box but do not flow to the area you drew: they are not counted." in say
+    )
+    assert "2 rivers could not be followed downstream to the end, so they are counted" in say
+    assert (
+        "2 of the counted rivers are not placed on the HydroBASINS pieces" in say and "drains to them is counted" in say
+    )
+    assert (
+        "The flow direction of 2 crossings are assumed" in say
+        and "The ground upstream of 2 rivers may be incomplete" in say
+    )
+
+
+@respx.mock
+async def test_L1_a_flagged_inflow_uses_the_rivers_name_when_it_has_one(_server):
+    named = dict(
+        FINDING,
+        flagged_inflows=[{"id": 5, "name": "Rufiji", "lon": 39.254, "lat": -6.81, "upstream_area_km2": 59000.0}],
+    )
+    say = (await _list(_server, named))["say_to_user"]
+    assert (
+        "Rufiji crosses at longitude 39.2540, latitude -6.8100 and drains about 59,000 km², too much to extend" in say
+    )
+    unnamed = dict(FINDING, flagged_inflows=[{"id": 5, "lon": 39.254, "lat": -6.81, "upstream_area_km2": 59000.0}])
+    assert (
+        "The river crossing at longitude 39.2540, latitude -6.8100 drains about 59,000 km²"
+        in (await _list(_server, unnamed))["say_to_user"]
+    )
+
+
+@respx.mock
+async def test_L2_the_suggested_box_is_printed_to_5_decimals_and_never_smaller_than_the_payloads(_server):
+    box = [38.982441, -6.979531, 39.287861, -6.761569]
+    say = (await _list(_server, dict(FINDING, suggested_box=box)))["say_to_user"]
+    assert (
+        "longitude 38.98244 to 39.28787, latitude -6.97954 to -6.76156" in say
+    )  # outward: west/south down, east/north up
+    exact = (await _list(_server, dict(FINDING, suggested_box=[38.98244, -6.97953, 39.28786, -6.76157])))["say_to_user"]
+    assert "longitude 38.98244 to 39.28786, latitude -6.97953 to -6.76157" in exact
+
+
+async def test_L2_the_rounding_never_shrinks_a_box():
+    from hydrata_mcp.terrain import _ceil5, _floor5
+
+    for v in (38.982441, -6.979531, 39.28786, -7.393750000000388, 0.0, 1e-7, -1e-7):
+        assert _floor5(v) <= v <= _ceil5(v) and _ceil5(v) - _floor5(v) < 2.0e-5
+
+
+@respx.mock
+async def test_L5_an_unlocated_crossing_is_counted_and_said(_server):
+    finding = dict(
+        FINDING,
+        inflow_river_count=1,
+        unlocated_river_count=1,
+        entering_rivers=[dict(FINDING["entering_rivers"][0], role="unlocated")],
+    )
+    say = (await _list(_server, finding))["say_to_user"]
+    assert say.startswith("1 mapped river enters this box on its west edge")
+    assert "1 of the counted rivers is not placed on the HydroBASINS pieces" in say
+
+
+@respx.mock
+async def test_M6_the_words_tell_the_agent_to_pass_the_first_box_as_interest_when_it_fetches_the_offer(_server):
+    say = (await _list(_server, FINDING))["say_to_user"]
+    assert "pass the box you were first asked about as `interest`" in say
+    again = (await _list(_server, _with_interest(suggested_box=OFFER)))["say_to_user"]
+    assert "pass the same `interest` again" in again
+
+
+@respx.mock
+async def test_M6_create_sends_the_interest_and_fetches_the_finding_apart(_server):
+    post = respx.post(CREATE).mock(
+        return_value=httpx.Response(202, json=dict(_terrain("creating"), catchment_finding=PENDING))
+    )
+    finding = respx.get(FINDING_URL).mock(return_value=httpx.Response(200, json=_with_interest()))
+    respx.get(f"{BASE}/projects/1114/terrain/55/").mock(return_value=httpx.Response(200, json=_terrain("ready")))
+    respx.get(SOURCES).mock(return_value=httpx.Response(200, json={"bbox": OFFER, "sources": [COP]}))
+    _project()
+    data = _tool_json(
+        await _call_as_caller(
+            _server,
+            "create_terrain_from_source",
+            {
+                "project_id": 1114,
+                "bbox": OFFER,
+                "interest": MSIMBAZI,
+                "source": "copernicus_glo30",
+                "levels_datum": "EGM2008",
+                "poll_interval_seconds": 0,
+                "timeout_seconds": 5,
+            },
+        )
+    )
+    body = json.loads(post.calls[0].request.content)
+    assert body["interest"] == MSIMBAZI and body["bbox"] == OFFER
+    assert finding.calls[0].request.url.params["interest"] == "39.254,-6.824,39.286,-6.791"
+    assert data["say_to_user"].startswith(
+        "2 mapped rivers enter the terrain box on its west edge and flow to the area you drew"
+    )
+
+
+@respx.mock
+async def test_M6_create_without_an_interest_sends_none_and_a_failed_finding_still_lets_the_fetch_go_ahead(_server):
+    post = respx.post(CREATE).mock(
+        return_value=httpx.Response(202, json=dict(_terrain("creating"), catchment_finding=PENDING))
+    )
+    respx.get(FINDING_URL).mock(side_effect=httpx.ReadTimeout("slow"))
+    respx.get(f"{BASE}/projects/1114/terrain/55/").mock(return_value=httpx.Response(200, json=_terrain("ready")))
+    respx.get(SOURCES).mock(return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP]}))
+    _project()
+    data = _tool_json(
+        await _call_as_caller(
+            _server,
+            "create_terrain_from_source",
+            {
+                "project_id": 1114,
+                "bbox": MSIMBAZI,
+                "source": "copernicus_glo30",
+                "levels_datum": "EGM2008",
+                "poll_interval_seconds": 0,
+                "timeout_seconds": 5,
+            },
+        )
+    )
+    assert "interest" not in json.loads(post.calls[0].request.content)
+    assert data["outcome"] == "ready" and data["say_to_user"].count("Catchment check unavailable") == 1
+
+
+@respx.mock
+async def test_M6_create_refuses_a_bad_interest_before_any_request(_server):
+    post = respx.post(CREATE).mock(return_value=httpx.Response(202, json=_terrain("creating")))
+    err = _tool_error_text(
+        await _call_as_caller(
+            _server,
+            "create_terrain_from_source",
+            {
+                "project_id": 1114,
+                "bbox": MSIMBAZI,
+                "interest": [1, 2, 3, 4],
+                "source": "copernicus_glo30",
+                "levels_datum": "EGM2008",
+            },
+        )
+    )
+    assert "interest must be" in err and not post.called
+
+
+async def test_M6_both_terrain_tools_take_an_optional_interest_and_say_when_to_pass_it():
+    from pathlib import Path
+
+    tools = {t["name"]: t for t in json.loads((Path(__file__).parent / "snapshots" / "tools.json").read_text())}
+    for name in ("list_terrain_sources", "create_terrain_from_source"):
+        schema = tools[name]["inputSchema"]
+        assert "interest" in schema["properties"] and "interest" not in schema.get("required", [])
+        assert "FIRST asked about" in schema["properties"]["interest"]["description"]
+    assert "FIRST asked" in tools["list_terrain_sources"]["description"]
+    assert "FIRST asked" in tools["create_terrain_from_source"]["description"]
