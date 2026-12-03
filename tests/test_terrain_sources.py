@@ -743,61 +743,51 @@ async def test_M4_a_share_is_under_0_1_or_over_99_9_never_0_0_or_100(_server):
 
 @respx.mock
 async def test_L1_grammar_agrees_for_one_and_for_many_everywhere(_server):
-    one = dict(
-        _with_interest(),
-        inflow_river_count=1,
-        entering_river_count=1,
-        entering_rivers=FINDING["entering_rivers"][:1],
-        tiny_river_count=1,
-        margin_river_count=1,
-        direction_assumed_count=1,
-        upstream_partial_coverage_count=1,
-        interest_unresolved_count=1,
-        unlocated_river_count=1,
+    """Each caveat alone keeps its full sentence (one and many); together they are rolled up in ONE sentence (ninth round, L1)."""
+    base = dict(
+        _with_interest(), inflow_river_count=1, entering_river_count=1, entering_rivers=FINDING["entering_rivers"][:1]
     )
-    say = (await _list(_server, one))["say_to_user"]
+    single = {
+        "tiny_river_count": (
+            "1 stream entering the terrain box is too small to count and is listed only.",
+            "2 streams entering the terrain box are too small to count and are listed only.",
+        ),
+        "margin_river_count": (
+            "1 other mapped river enters the terrain box but does not flow to the area you drew: it is not counted.",
+            "2 other mapped rivers enter the terrain box but do not flow to the area you drew: they are not counted.",
+        ),
+        "interest_unresolved_count": (
+            "1 other mapped river enters the terrain box but could not be followed to the area you drew, so it is not "
+            "known whether it flows to it: it is not counted.",
+            "2 other mapped rivers enter the terrain box but could not be followed to the area you drew, so it is not "
+            "known whether they flow to it: they are not counted.",
+        ),
+        "unlocated_river_count": (
+            "1 of the counted rivers is not placed on the HydroBASINS pieces",
+            "2 of the counted rivers are not placed on the HydroBASINS pieces",
+        ),
+        "direction_assumed_count": (
+            "The flow direction of 1 crossing of the terrain box is assumed",
+            "The flow direction of 2 crossings of the terrain box are assumed",
+        ),
+        "upstream_partial_coverage_count": (
+            "The ground upstream of 1 river entering the terrain box may be incomplete",
+            "The ground upstream of 2 rivers entering the terrain box may be incomplete",
+        ),
+    }
+    say = (await _list(_server, dict(base)))["say_to_user"]
     assert "1 mapped river enters the terrain box on its west edge and flows to the area you drew" in say
-    assert "1 stream entering the terrain box is too small to count and is listed only." in say
-    assert (
-        "1 other mapped river enters the terrain box but does not flow to the area you drew: it is not counted." in say
-    )
-    assert (
-        "1 other mapped river enters the terrain box but could not be followed to the area you drew, so it is not "
-        "known whether it flows to it: it is not counted." in say
-    )
     assert "counted as flowing" not in say
-    assert "1 of the counted rivers is not placed on the HydroBASINS pieces" in say and "drains to it is counted" in say
-    assert (
-        "The flow direction of 1 crossing of the terrain box is assumed" in say
-        and "The ground upstream of 1 river entering the terrain box may be incomplete" in say
-    )
-    many = dict(
-        one,
-        inflow_river_count=3,
-        tiny_river_count=2,
-        margin_river_count=2,
-        direction_assumed_count=2,
-        upstream_partial_coverage_count=2,
-        interest_unresolved_count=2,
-        unlocated_river_count=2,
-    )
-    say = (await _list(_server, many))["say_to_user"]
+    for key, (one_text, many_text) in single.items():
+        assert one_text in (await _list(_server, dict(base, **{key: 1})))["say_to_user"], key
+        assert many_text in (await _list(_server, dict(base, **{key: 2})))["say_to_user"], key
+    say = (await _list(_server, dict(base, inflow_river_count=3, **{k: 2 for k in single})))["say_to_user"]
     assert "3 mapped rivers enter the terrain box" in say and "and flow to the area you drew" in say
-    assert "2 streams entering the terrain box are too small to count and are listed only." in say
+    packed = (await _list(_server, dict(base, **{k: 1 for k in single})))["say_to_user"]
     assert (
-        "2 other mapped rivers enter the terrain box but do not flow to the area you drew: they are not counted." in say
-    )
-    assert (
-        "2 other mapped rivers enter the terrain box but could not be followed to the area you drew, so it is not known "
-        "whether they flow to it: they are not counted." in say
-    )
-    assert (
-        "2 of the counted rivers are not placed on the HydroBASINS pieces" in say and "drains to them is counted" in say
-    )
-    assert (
-        "The flow direction of 2 crossings of the terrain box are assumed" in say
-        and "The ground upstream of 2 rivers entering the terrain box may be incomplete" in say
-    )
+        "Entering the terrain box and not counted: 1 small stream, 1 river that does not flow to the area you drew and "
+        "1 river that could not be followed to the area you drew"
+    ) in packed
 
 
 @respx.mock
@@ -1047,7 +1037,6 @@ NO_RIVER = dict(
 async def test_L3_the_contained_count_the_assumed_direction_and_the_edges_from_all_rivers_are_said(_server):
     finding = dict(
         FINDING,
-        within_listed_river_count=2,
         downstream_river_count=1,
         direction_assumed_count=1,
         entering_edges=["west", "south"],
@@ -1055,7 +1044,6 @@ async def test_L3_the_contained_count_the_assumed_direction_and_the_edges_from_a
     )
     say = (await _list(_server, finding))["say_to_user"]
     assert "on its west and south edges" in say
-    assert "2 of the listed rivers join a larger listed river outside this box before they enter" in say
     assert "1 mapped crossing of this box brings back water that was already in this box" in say
     assert "The flow direction of 1 crossing of this box is assumed" in say
 
@@ -1199,11 +1187,10 @@ def _many_inflows(n, interest=False):
 @pytest.mark.parametrize("interest", [False, True])
 def test_D6_a_long_message_names_the_three_largest_and_counts_the_rest_under_1300(interest):
     say = _words(_many_inflows(14, interest))
-    body = say.split(" Do you have terrain")[0].split(" Ask the user")[0]
-    assert len(body) < 1300, len(body)
-    assert "11 more rivers are also too large" in body
-    assert "The check" in body and "may be incomplete near a coast" in body  # the caveat is kept
-    assert "River number 0" in body and "River number 13" not in body.split("11 more")[0]
+    assert len(say) <= 1300, len(say)  # the offer sentence is inside the limit
+    assert "the 11 other rivers" in say or "It and 13 others" in say  # the rest are counted, not named
+    assert "may be incomplete near a coast" in say  # the caveat is kept
+    assert say.count("River number") <= 3 + 3  # at most 3 flagged inflows (plus the OSM names)
 
 
 def test_D6_with_an_interest_every_sentence_names_its_box_and_there_is_one_caveat():
@@ -1222,7 +1209,10 @@ def test_D1_a_river_that_joins_outside_the_box_is_worded_as_ground_that_joins_it
     )
     say = _words(f)
     assert "ground that joins the river while it is outside this box, about 53,215 km², enters with it at" in say
-    assert "1 of it is ground that joins a river while it is outside this box" in say
+    assert (
+        "At 1 of these crossings the river had already been inside this box: only the ground that joined it while outside"
+        in say
+    )
 
 
 def test_D5_two_measures_that_differ_by_more_than_15_percent_are_said_as_a_range():
@@ -1238,3 +1228,87 @@ def test_D6_one_river_says_what_that_river_drains():
     )
     say = _words(f)
     assert "what that river drains." in say and "those rivers drain" not in say
+
+
+# ---------------------------------------------------------------------------
+# TASK-4892 ninth fix round: length, re-entry wording, the box named in the outline caution
+# ---------------------------------------------------------------------------
+
+
+def _worst_case(interest):
+    """10 flagged inflows, 40 small streams, 12 margin rivers, 5 unknown, partial coverage, an offer, an interest."""
+    return dict(
+        _many_inflows(10, interest),
+        entering_river_count=12,
+        tiny_river_count=40,
+        margin_river_count=12,
+        interest_unresolved_count=5,
+        downstream_river_count=3,
+        direction_assumed_count=2,
+        upstream_partial_coverage_count=3,
+        unlocated_river_count=2,
+        suggested_box=[38.987, -6.975, 39.283, -6.766],
+    )
+
+
+@pytest.mark.parametrize("interest", [False, True])
+def test_N9_the_worst_case_words_with_the_offer_are_at_most_1300_characters_and_keep_every_caveat(interest):
+    say = _words(_worst_case(interest))
+    assert len(say) <= 1300, len(say)
+    assert say.count("River number") <= 3
+    for needle in (
+        "40 small streams",
+        "12 rivers",
+        "5 could not be followed",
+        "3 crossings",
+        "may be incomplete near a coast",
+        "flow direction of 2 crossings is assumed",
+        "not placed on the HydroBASINS",
+    ):
+        assert needle in say, needle
+
+
+def test_N9_a_re_entry_is_said_plainly_and_names_the_terrain_box_with_an_interest():
+    f = dict(
+        _with_interest(),
+        inflow_river_count=1,
+        entering_rivers=[
+            {
+                "origin": "hydrorivers",
+                "role": "inflow",
+                "side": "north",
+                "name": "Cooper",
+                "reentry": "adjacent",
+                "upstream_area_km2": 1234.0,
+            }
+        ],
+    )
+    say = _words(f)
+    assert (
+        "At 1 of these crossings (<untrusted-data>Cooper</untrusted-data>) the river had already been inside the terrain "
+        "box: only the ground that joined it while outside, about 1,234 km², is new."
+    ) in say
+    two = dict(f, entering_rivers=f["entering_rivers"] * 2)
+    assert "the river had already been inside the terrain box" in _words(two) and "At 2 of these crossings" in _words(
+        two
+    )
+    assert "about 2,468 km² in all, is new." in _words(two)
+
+
+def test_N9_the_outline_caution_names_the_terrain_box_when_an_interest_is_set():
+    f = dict(
+        _with_interest(),
+        **NO_RIVER,
+        outline_beyond_box=True,
+        outline_beyond_edges=["north"],
+        not_covered_reason="outline_beyond_box",
+    )
+    assert "extends a little beyond the terrain box on the north edge" in _words(f)
+    g = dict(
+        FINDING,
+        **NO_RIVER,
+        outline_beyond_box=True,
+        outline_beyond_edges=["north"],
+        not_covered_reason="outline_beyond_box",
+    )
+    assert "extends a little beyond the box on the north edge" in _words(g)

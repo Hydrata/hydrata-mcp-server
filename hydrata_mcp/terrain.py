@@ -716,7 +716,7 @@ _COVERAGE_CAVEAT = " The check may be incomplete near a coast or the edge of the
 _COVERAGE_CAVEAT_INTEREST = (
     " The check of the terrain box may be incomplete near a coast or the edge of the published data."
 )
-_SOFT_LIMIT = 1200  # a message over this many characters names its 3 largest flagged inflows and counts the rest
+_LIMIT = 1300  # no words (with the offer) are longer than this many characters: long lists are summarised, never a caveat dropped
 # A plain sentence for every `reason` code the server (or this client) can give; the code never shows in the words.
 _REASON_WORDS = {
     "region_not_available": "No river data is published for this part of the world yet, so the box could not be checked.",
@@ -798,7 +798,7 @@ def _counted_rivers(finding: dict) -> list[dict]:
     ]
 
 
-def _offer_words(finding: dict, fetched: bool) -> str:
+def _offer_words(finding: dict, fetched: bool, level: int = 0) -> str:
     box = finding.get("suggested_box")
     if not box:
         fixes = finding.get("fixes") or []
@@ -818,7 +818,7 @@ def _offer_words(finding: dict, fetched: bool) -> str:
             f"terrain of the upstream area, or {_EXTERNAL}."
         )
     drew = _drew_words(finding)
-    reason = _offer_reason(finding)
+    reason = _offer_reason(finding) if level < 2 else ""
     if reason:
         drew = f"{reason} {drew}"
     if fetched:
@@ -826,6 +826,8 @@ def _offer_words(finding: dict, fetched: bool) -> str:
             f" The fetch for the box you gave has started. Do you have terrain for the upstream area? If not, the suggested "
             f"box is {sb}. {drew}"
         )
+    if level == 2:
+        return f" Do you have upstream terrain? If not, I can fetch the suggested box: {sb}. {drew}"
     return f" Do you have terrain for the upstream area? If not, I can fetch the suggested box instead: {sb}. {drew}"
 
 
@@ -887,36 +889,55 @@ def _inflow_words(x: dict, interest: bool, box_label: str) -> str:
     return f"{subject}{drains} model part of the catchment, with an inflow at that crossing."
 
 
-def _inflow_short(x: dict) -> str:
+def _inflow_short(x: dict, box_label: str = "the box", coords: bool = True) -> str:
     """A flagged inflow in a few words (used when the message is long: the 3 largest are named, the rest counted)."""
     lon, lat, km2 = _num(x.get("lon")), _num(x.get("lat")), _num(x.get("upstream_area_km2"))
     if lon is None or lat is None:
         return ""
     name = _name_of(x)
-    what = "ground that joins it outside the box" if x.get("reentry") else "drains"
+    what = f"ground that joins it outside {box_label}" if x.get("reentry") else "drains"
+    where = f" at longitude {lon:.4f}, latitude {lat:.4f}" if coords else ""
+    return f"{name or 'A river'} {what} about {_km2_text(km2) if km2 is not None else 'a large area'}{where}."
+
+
+def _reentry_words(counted: list[dict], box_label: str) -> str:
+    """The counted rivers whose water had already been in the box: only the ground that joined it outside is new."""
+    again = [r for r in counted if r.get("reentry")]
+    k = len(again)
+    if not k:
+        return ""
+    new = sum(_num(r.get("upstream_area_km2"), 0) or 0 for r in again)
+    names = [_data(r["name"]) for r in again if r.get("name")][:3]
+    who = f" ({_join_and(names)}{' and others' if names and k > len(names) else ''})" if names else ""
     return (
-        f"{name or 'A river'} {what} about {_km2_text(km2) if km2 is not None else 'a large area'} at longitude "
-        f"{lon:.4f}, latitude {lat:.4f}."
+        f" At {k} of these crossings{who} the river had already been inside {box_label}: only the ground that joined it "
+        f"while outside, about {_km2_text(new)}{' in all' if k > 1 else ''}, is new."
     )
 
 
 def _catchment_words(finding, fetched: bool = False) -> str:
     """The catchment finding as words, with the data-coverage caveat added HERE, once, for every status that has a message
     (a partial-coverage answer never goes without it, whatever the path of the words). Never raises: a payload that cannot
-    be read (a wrong type anywhere in it) is worded as an unavailable check, so the fetch and the list go on."""
+    be read (a wrong type anywhere in it) is worded as an unavailable check, so the fetch and the list go on. The words with the
+    offer are at most :data:`_LIMIT` characters: a longer answer is worded again with its lists summarised harder (levels 1 and 2)."""
     try:
-        body, offer = _catchment_parts(finding, fetched)
         interest = isinstance(finding, dict) and bool(finding.get("interest"))
         note = _COVERAGE_CAVEAT_INTEREST if interest else _COVERAGE_CAVEAT
-        if (
-            isinstance(finding, dict)
-            and finding.get("status") in ("ok", "no_reference")
-            and finding.get("coverage") not in (None, "full")
-            and _COVERAGE_CAVEAT.strip() not in body
-            and _COVERAGE_CAVEAT_INTEREST.strip() not in body
-        ):
-            body += note
-        return body + offer
+        text = ""
+        for level in (0, 1, 2):
+            body, offer = _catchment_parts(finding, fetched, level)
+            if (
+                isinstance(finding, dict)
+                and finding.get("status") in ("ok", "no_reference")
+                and finding.get("coverage") not in (None, "full")
+                and _COVERAGE_CAVEAT.strip() not in body
+                and _COVERAGE_CAVEAT_INTEREST.strip() not in body
+            ):
+                body += note
+            text = body + offer
+            if len(text) <= _LIMIT:
+                break
+        return text
     except Exception:  # noqa: BLE001 - words must never sink the tool
         return (
             "Catchment check unavailable: the answer could not be read, so this box has not been compared with the "
@@ -924,7 +945,7 @@ def _catchment_words(finding, fetched: bool = False) -> str:
         )
 
 
-def _catchment_parts(finding, fetched: bool = False) -> tuple[str, str]:
+def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[str, str]:
     """``(words, offer words)`` of the catchment finding (TASK-4892) for the agent to say: data first, fixes in order, never an acknowledgement.
 
     The finding follows the mapped rivers that ENTER the box: each has its own upstream catchment, the inflow total counts a
@@ -932,7 +953,8 @@ def _catchment_parts(finding, fetched: bool = False) -> tuple[str, str]:
     finding is judged for "the area you drew" inside "the terrain box", and every sentence says which it means. Every sentence
     is keyed off the payload's counts and flags. ``fetched``: create_terrain_from_source has already started the fetch for the
     box it was given (the finding never blocks it). River names are OpenStreetMap text, so they are data. Empty when the
-    server sent no finding.
+    server sent no finding. ``level`` 1 and 2 word the lists shorter (one sentence for what is listed and not counted; the 3 largest
+    flagged inflows in a clause, at level 2 without coordinates, the offer's reason left out): no caveat is dropped.
     """
     if not isinstance(finding, dict):
         return "", ""
@@ -962,7 +984,6 @@ def _catchment_parts(finding, fetched: bool = False) -> tuple[str, str]:
     n_unresolved = int(_num(finding.get("interest_unresolved_count"), 0))
     n_unlocated = int(_num(finding.get("unlocated_river_count"), 0))
     n_down = int(_num(finding.get("downstream_river_count"), 0))
-    n_within = int(_num(finding.get("within_listed_river_count"), 0))
     raw_inflows = finding.get("flagged_inflows")
     inflows = sorted(
         [x for x in (raw_inflows if isinstance(raw_inflows, list) else []) if isinstance(x, dict)],
@@ -978,19 +999,13 @@ def _catchment_parts(finding, fetched: bool = False) -> tuple[str, str]:
             f" {_plural_words(n_margin, 'other mapped river enters', 'other mapped rivers enter')} {box_label} but "
             f"{_pl(n_margin, 'does', 'do')} not flow to {drew}: {_pl(n_margin, 'it is', 'they are')} not counted."
         )
-    # crossings listed but not counted again (re-entry, or a river that joins a larger listed one) are said on every path
+    # crossings listed but not counted again (water that left the box and came back) are said on every path
     contained = ""
     if n_down:
         contained += (
             f" {_plural_words(n_down, 'mapped crossing', 'mapped crossings')} of {box_label} {_pl(n_down, 'brings', 'bring')} back "
             f"water that was already in {box_label} (it left and came back) and {_pl(n_down, 'is', 'are')} not counted "
             f"as {_pl(n_down, 'a river', 'rivers')} entering."
-        )
-    if n_within:
-        contained += (
-            f" {n_within} of the listed rivers {_pl(n_within, 'joins', 'join')} a larger listed river outside {box_label} "
-            f"before {_pl(n_within, 'it enters', 'they enter')}, so {_pl(n_within, 'its', 'their')} ground is already in that "
-            "river's total and is not counted again."
         )
     # the direction of a crossing that is only assumed is said on every path
     assumed = ""
@@ -1044,7 +1059,7 @@ def _catchment_parts(finding, fetched: bool = False) -> tuple[str, str]:
                 else f"{box_label[:1].upper() + box_label[1:]} holds every mapped river that drains to its streams"
             )
             words += (
-                f". {holds}; the coarse catchment outline (HydroBASINS, screening grade) extends a little beyond the box"
+                f". {holds}; the coarse catchment outline (HydroBASINS, screening grade) extends a little beyond {box_label if interest else 'the box'}"
                 f"{where}, so small unmapped ground may drain in. "
                 + (
                     f"This is normally fine to proceed with {box_label}."
@@ -1109,58 +1124,109 @@ def _catchment_parts(finding, fetched: bool = False) -> tuple[str, str]:
             f" {'The area you drew' if interest else 'This box'} is {_km2_text(own)}: {share_text} of it and "
             f"{_pl(n_counted, 'what that river drains', 'what those rivers drain together')}."
         )
-        n_re = sum(1 for r in counted if r.get("reentry"))
-        if n_re:
-            words += (
-                f" {n_re} of {_pl(n_counted, 'it', 'them')} {_pl(n_re, 'is', 'are')} ground that joins "
-                f"{_pl(n_re, 'a river', 'rivers')} while {_pl(n_re, 'it is', 'they are')} outside {box_label} and enters "
-                f"with {_pl(n_re, 'it', 'them')} (the part that was in {box_label} is not counted twice)."
-            )
+        words += _reentry_words(counted, box_label)
     names = [_data(r["name"]) for r in counted if r.get("name")]
     if names and len(names) == len(counted):
         shown = names if len(names) <= 3 else names[:3] + [f"{len(names) - 3} more"]
-        words += f" Named on OpenStreetMap: {_join_and(shown)} (direction not yet verified)."
-    inflow_words = [_inflow_words(x, interest, box_label) for x in inflows]
+        if level == 2:
+            pass  # said once, with the other data caveats
+        else:
+            words += f" Named on OpenStreetMap: {_join_and(shown)} (direction not yet verified)."
+    named = inflows[:1] if level == 2 else inflows[:3]
+    rest = len(inflows) - len(named)
+    if level == 0:
+        inflow_words = [_inflow_words(x, interest, box_label) for x in named]
+    else:
+        inflow_words = [_inflow_short(x, box_label, coords=level == 1) for x in named]
     inflow_words = [w for w in inflow_words if w]
-    tail = ""
-    if n_tiny:
-        tail += (
-            f" {_plural_words(n_tiny, 'stream entering', 'streams entering')} {box_label} {_pl(n_tiny, 'is', 'are')} "
-            f"too small to count and {_pl(n_tiny, 'is', 'are')} listed only."
-        )
-    words_with_inflows = words + "".join(f" {w}" for w in inflow_words)
-    if len(inflow_words) > 3 and len(words_with_inflows + tail) > _SOFT_LIMIT:
-        short = [w for w in (_inflow_short(x) for x in inflows) if w]
-        rest = len(short) - 3
-        words_with_inflows = (
-            words
-            + "".join(f" {w}" for w in short[:3])
-            + f" {rest} more {_pl(rest, 'river is', 'rivers are')} also too large to extend the terrain to (the flagged "
-            f"inflows list has {_pl(rest, 'it', 'them')}). Model part of the catchment, with an inflow at each crossing "
-            f"above."
-        )
-    words = words_with_inflows + tail
-    words += contained + margin
-    if n_unresolved:
+    words += "".join(f" {w}" for w in inflow_words)
+    if inflow_words and level == 2:
         words += (
-            f" {_plural_words(n_unresolved, 'other mapped river enters', 'other mapped rivers enter')} {box_label} but could "
-            f"not be followed to {drew}, so it is not known whether {_pl(n_unresolved, 'it flows', 'they flow')} to it: "
-            f"{_pl(n_unresolved, 'it is', 'they are')} not counted."
+            f" {'It and ' + str(rest) + ' ' + _pl(rest, 'other is', 'others are') if rest else 'It is'} too large to "
+            f"extend to: model part of the catchment, with an inflow at "
+            f"{'each crossing (see the flagged inflows)' if rest else 'its crossing'}."
         )
-    if n_unlocated:
+    elif inflow_words and (level or rest):
         words += (
-            f" {_plural_words(n_unlocated, 'of the counted rivers is', 'of the counted rivers are')} not placed on the "
-            f"HydroBASINS pieces, so the ground that drains to {_pl(n_unlocated, 'it', 'them')} is counted by the river's "
-            "own upstream area only."
+            f" {'These are' if len(inflow_words) > 1 else 'This is'} too large to extend the terrain to: model part of the "
+            f"catchment, with an inflow at {'each' if len(inflow_words) > 1 else 'its'} crossing"
         )
-    words += assumed
-    if n_partial:
         words += (
-            f" The ground upstream of {_plural_words(n_partial, 'river', 'rivers')} entering {box_label} may be incomplete "
-            "(near a coast or the edge of the published data)."
+            f", and at the {rest} other {_pl(rest, 'river', 'rivers')} too large to extend to (the flagged inflows list has "
+            f"{_pl(rest, 'it', 'them')})."
+            if rest
+            else "."
         )
+    elif rest:
+        words += (
+            f" {rest} more {_pl(rest, 'river is', 'rivers are')} also too large to extend the terrain to (the flagged inflows "
+            f"list has {_pl(rest, 'it', 'them')}): model part of the catchment, with an inflow at each crossing."
+        )
+    n_roll = sum(1 for n in (n_tiny, n_down, n_margin, n_unresolved) if n)
+    if level and (n_tiny + n_down + n_margin + n_unresolved) > 1 and n_roll > 1:
+        # one sentence for everything that is listed and not counted
+        bits = []
+        if n_tiny:
+            bits.append(f"{_plural_words(n_tiny, 'small stream', 'small streams')}")
+        if n_down:
+            bits.append(
+                f"{_plural_words(n_down, 'crossing', 'crossings')} that bring back water already in {box_label}"
+            )
+        if n_margin:
+            bits.append(
+                f"{_plural_words(n_margin, 'river', 'rivers')} that {_pl(n_margin, 'does', 'do')} not flow to {drew}"
+            )
+        if n_unresolved:
+            bits.append(
+                f"{n_unresolved if level == 2 else _plural_words(n_unresolved, 'river', 'rivers')} "
+                f"{'' if level == 2 else 'that '}could not be followed to {drew} (not known whether "
+                f"{_pl(n_unresolved, 'it flows', 'they flow')} to it)"
+            )
+        words += f" Entering {box_label} and not counted: {_join_and(bits)}."
+    else:
+        if n_tiny:
+            words += (
+                f" {_plural_words(n_tiny, 'stream entering', 'streams entering')} {box_label} {_pl(n_tiny, 'is', 'are')} "
+                f"too small to count and {_pl(n_tiny, 'is', 'are')} listed only."
+            )
+        words += contained + margin
+        if n_unresolved:
+            words += (
+                f" {_plural_words(n_unresolved, 'other mapped river enters', 'other mapped rivers enter')} {box_label} but could "
+                f"not be followed to {drew}, so it is not known whether {_pl(n_unresolved, 'it flows', 'they flow')} to it: "
+                f"{_pl(n_unresolved, 'it is', 'they are')} not counted."
+            )
+    if level == 2:
+        # one sentence for the three data caveats; the coverage caveat is added once after it
+        bits = []
+        if n_unlocated:
+            bits.append(
+                f"{_plural_words(n_unlocated, 'counted river is', 'counted rivers are')} not placed on the HydroBASINS "
+                "pieces (counted by their own upstream area)"
+            )
+        if names and len(names) == len(counted):
+            bits.append("the direction of the OpenStreetMap-named rivers is not yet verified")
+        if n_assumed:
+            bits.append(f"the flow direction of {_plural_words(n_assumed, 'crossing is', 'crossings is')} assumed")
+        if n_partial:
+            bits.append(f"the ground upstream of {_plural_words(n_partial, 'river', 'rivers')} may be incomplete")
+        if bits:
+            words += f" Also: {_join_and(bits)}."
+    else:
+        if n_unlocated:
+            words += (
+                f" {_plural_words(n_unlocated, 'of the counted rivers is', 'of the counted rivers are')} not placed on the "
+                f"HydroBASINS pieces, so the ground that drains to {_pl(n_unlocated, 'it', 'them')} is counted by the river's "
+                "own upstream area only."
+            )
+        words += assumed
+        if n_partial:
+            words += (
+                f" The ground upstream of {_plural_words(n_partial, 'river', 'rivers')} entering {box_label} may be incomplete "
+                "(near a coast or the edge of the published data)."
+            )
     words += overcount
-    return words, _offer_words(finding, fetched)
+    return words, _offer_words(finding, fetched, level)
 
 
 def _not_covered_reason(code, interest: bool, box_label: str, drew: str) -> str:
