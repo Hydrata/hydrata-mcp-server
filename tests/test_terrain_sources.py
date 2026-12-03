@@ -315,7 +315,7 @@ FINDING = {
 UNAVAILABLE = {
     "status": "unavailable",
     "reason": "timeout",
-    "message": "Catchment check unavailable (reason: timeout).",
+    "message": "Catchment check unavailable: the check took too long, so the box was not checked.",
 }
 MSIMBAZI = [39.254, -6.824, 39.286, -6.791]
 
@@ -353,7 +353,7 @@ async def test_list_relays_the_catchment_finding_data_first_and_asks_without_ack
 @respx.mock
 async def test_list_says_catchment_check_unavailable_and_the_fetch_can_go_ahead(_server):
     data = await _list(_server, UNAVAILABLE)
-    assert data["say_to_user"].startswith("Catchment check unavailable (reason: timeout)")
+    assert data["say_to_user"].startswith("Catchment check unavailable: the check took too long")
     assert "fetch can still go ahead" in data["say_to_user"] and data["outcome"] == "listed"
 
 
@@ -482,12 +482,12 @@ async def test_list_says_tiny_margin_assumed_and_partial_in_digits_and_adds_the_
     say = (await _list(_server, finding))["say_to_user"]
     assert "enter the terrain box on its west edge and flow to the area you drew" in say
     assert "The area you drew is 4.2 km²" in say
-    assert "1 stream is too small to count" in say
+    assert "1 stream entering the terrain box is too small to count" in say
     assert (
         "2 other mapped rivers enter the terrain box but do not flow to the area you drew: they are not counted." in say
     )
     assert "this box" not in say and "your area" not in say
-    assert "The flow direction of 1 crossing is assumed" in say and "may be incomplete" in say
+    assert "The flow direction of 1 crossing of the terrain box is assumed" in say and "may be incomplete" in say
     assert say.count("may be incomplete near a coast") == 1
 
 
@@ -510,11 +510,11 @@ async def test_list_a_box_over_the_terrain_limit_says_so_in_words(_server):
     too_large = {
         "status": "unavailable",
         "reason": "too_large",
-        "message": "Catchment check unavailable (reason: too_large). The box is 12,345,678 km2, over the terrain limit of 40,000 km2.",
+        "message": "Catchment check unavailable: the box is 12,345,678 km2, over the terrain limit of 40,000 km2.",
     }
     say = (await _list(_server, too_large))["say_to_user"]
-    assert say.startswith("Catchment check unavailable (reason: too_large)")
-    assert "over the terrain limit of 40,000 km2" in say and "Draw a smaller box" in say
+    assert say.startswith("Catchment check unavailable: the box is")
+    assert "over the terrain limit of 40,000 km2" in say and "Draw a smaller box" in say and "reason:" not in say
     assert say.count("Catchment check unavailable") == 1
 
 
@@ -580,7 +580,8 @@ async def test_create_relays_an_unavailable_check_in_words(_server):
         )
     )
     assert (
-        data["say_to_user"].startswith("Catchment check unavailable (reason: timeout)") and data["outcome"] == "ready"
+        data["say_to_user"].startswith("Catchment check unavailable: the check took too long")
+        and data["outcome"] == "ready"
     )
 
 
@@ -756,7 +757,7 @@ async def test_L1_grammar_agrees_for_one_and_for_many_everywhere(_server):
     )
     say = (await _list(_server, one))["say_to_user"]
     assert "1 mapped river enters the terrain box on its west edge and flows to the area you drew" in say
-    assert "1 stream is too small to count and is listed only." in say
+    assert "1 stream entering the terrain box is too small to count and is listed only." in say
     assert (
         "1 other mapped river enters the terrain box but does not flow to the area you drew: it is not counted." in say
     )
@@ -767,8 +768,8 @@ async def test_L1_grammar_agrees_for_one_and_for_many_everywhere(_server):
     assert "counted as flowing" not in say
     assert "1 of the counted rivers is not placed on the HydroBASINS pieces" in say and "drains to it is counted" in say
     assert (
-        "The flow direction of 1 crossing is assumed" in say
-        and "The ground upstream of 1 river may be incomplete" in say
+        "The flow direction of 1 crossing of the terrain box is assumed" in say
+        and "The ground upstream of 1 river entering the terrain box may be incomplete" in say
     )
     many = dict(
         one,
@@ -782,7 +783,7 @@ async def test_L1_grammar_agrees_for_one_and_for_many_everywhere(_server):
     )
     say = (await _list(_server, many))["say_to_user"]
     assert "3 mapped rivers enter the terrain box" in say and "and flow to the area you drew" in say
-    assert "2 streams are too small to count and are listed only." in say
+    assert "2 streams entering the terrain box are too small to count and are listed only." in say
     assert (
         "2 other mapped rivers enter the terrain box but do not flow to the area you drew: they are not counted." in say
     )
@@ -794,8 +795,8 @@ async def test_L1_grammar_agrees_for_one_and_for_many_everywhere(_server):
         "2 of the counted rivers are not placed on the HydroBASINS pieces" in say and "drains to them is counted" in say
     )
     assert (
-        "The flow direction of 2 crossings is assumed" in say
-        and "The ground upstream of 2 rivers may be incomplete" in say
+        "The flow direction of 2 crossings of the terrain box are assumed" in say
+        and "The ground upstream of 2 rivers entering the terrain box may be incomplete" in say
     )
 
 
@@ -1054,16 +1055,16 @@ async def test_L3_the_contained_count_the_assumed_direction_and_the_edges_from_a
     )
     say = (await _list(_server, finding))["say_to_user"]
     assert "on its west and south edges" in say
-    assert "2 of the listed rivers join a larger listed river before it enters this box" in say
-    assert "1 mapped crossing of this box lies downstream of another listed crossing" in say
-    assert "The flow direction of 1 crossing is assumed" in say
+    assert "2 of the listed rivers join a larger listed river outside this box before they enter" in say
+    assert "1 mapped crossing of this box brings back water that was already in this box" in say
+    assert "The flow direction of 1 crossing of this box is assumed" in say
 
 
 @respx.mock
 async def test_L3_the_assumed_direction_is_said_when_no_river_counts(_server):
     finding = dict(FINDING, **NO_RIVER, direction_assumed_count=2, not_covered_reason="direction")
     say = (await _list(_server, finding))["say_to_user"]
-    assert "The flow direction of 2 crossings is assumed" in say
+    assert "The flow direction of 2 crossings of this box are assumed" in say
 
 
 @respx.mock
@@ -1114,3 +1115,126 @@ async def test_M2_a_tiny_area_and_share_never_read_zero(_server):
 async def test_L3_the_possible_over_count_is_said(_server):
     say = (await _list(_server, dict(FINDING, inflow_area_may_overcount=True)))["say_to_user"]
     assert "may count some ground twice" in say
+
+
+# --- TASK-4892 round 8: plain reasons, bounded length, safe on a malformed payload, re-entry words ---
+
+
+def _words(finding, fetched=False):
+    from hydrata_mcp.terrain import _catchment_words
+
+    return _catchment_words(finding, fetched)
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "region_not_available",
+        "source_not_available",
+        "timeout",
+        "busy",
+        "read_error",
+        "disabled",
+        "bad_bbox",
+        "bad_interest",
+        "unavailable",
+        "something_new",
+        None,
+        7,
+    ],
+)
+def test_D6_an_unavailable_check_gives_a_plain_sentence_and_never_the_code(reason):
+    say = _words({"status": "unavailable", "reason": reason})
+    assert say.startswith("Catchment check unavailable: ") and "reason" not in say.lower().replace("the reason", "")
+    if isinstance(reason, str) and "_" in reason:
+        assert reason not in say
+    assert "(reason" not in say
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"status": "ok", "entering_rivers": "x"},
+        {"status": "ok", "entering_rivers": [None], "inflow_river_count": 1},
+        {"status": "ok", "inflow_river_count": 1, "suggested_box": float("nan"), "flagged_inflows": "x"},
+        {"status": "ok", "inflow_river_count": "many", "inflow_area_km2": "x", "entering_edges": 5},
+        {"status": "ok", "inflow_river_count": 2, "flagged_inflows": [None, 3, {"lon": "a"}], "suggested_box": [1]},
+        {"status": "ok", "inflow_river_count": 1, "entering_rivers": [{"name": 3, "role": []}], "interest": 1},
+        {"status": "ok", "inflow_river_count": 1, "suggested_box": "abc", "suggested_box_added_by_offer": 5},
+        None,
+        [],
+        "text",
+        {"status": ["ok"]},
+    ],
+)
+def test_D6_a_malformed_payload_never_raises_and_says_something(bad):
+    say = _words(bad)
+    assert isinstance(say, str)
+
+
+def test_D6_a_malformed_payload_is_worded_as_unavailable():
+    say = _words({"status": "ok", "inflow_river_count": 1, "suggested_box": float("nan"), "entering_rivers": "x"})
+    assert say.startswith("Catchment check unavailable") or "mapped river" in say
+
+
+def _many_inflows(n, interest=False):
+    inflows = [
+        {"lon": 126.0 + i / 10, "lat": -18.0, "upstream_area_km2": 50000.0 - i * 100, "name": f"River number {i}"}
+        for i in range(n)
+    ]
+    return dict(
+        FINDING,
+        inflow_river_count=n,
+        flagged_inflows=inflows,
+        interest=[1, 2, 3, 4] if interest else None,
+        interest_area_km2=12.0,
+        entering_rivers=[
+            {"origin": "hydrorivers", "role": "inflow", "side": "north", "name": f"River number {i}"} for i in range(n)
+        ],
+        entering_edges=["north"],
+        coverage="partial",
+    )
+
+
+@pytest.mark.parametrize("interest", [False, True])
+def test_D6_a_long_message_names_the_three_largest_and_counts_the_rest_under_1300(interest):
+    say = _words(_many_inflows(14, interest))
+    body = say.split(" Do you have terrain")[0].split(" Ask the user")[0]
+    assert len(body) < 1300, len(body)
+    assert "11 more rivers are also too large" in body
+    assert "The check" in body and "may be incomplete near a coast" in body  # the caveat is kept
+    assert "River number 0" in body and "River number 13" not in body.split("11 more")[0]
+
+
+def test_D6_with_an_interest_every_sentence_names_its_box_and_there_is_one_caveat():
+    f = dict(_many_inflows(2, True), tiny_river_count=1, direction_assumed_count=1, upstream_partial_coverage_count=1)
+    say = _words(f)
+    assert "The check of the terrain box may be incomplete" in say and say.count("may be incomplete near a coast") == 1
+    assert "this box" not in say
+
+
+def test_D1_a_river_that_joins_outside_the_box_is_worded_as_ground_that_joins_it():
+    f = dict(
+        FINDING,
+        inflow_river_count=1,
+        flagged_inflows=[{"lon": 144.9, "lat": -30.4, "upstream_area_km2": 53215.0, "reentry": "own_reach"}],
+        entering_rivers=[{"origin": "hydrorivers", "role": "inflow", "side": "north", "reentry": "own_reach"}],
+    )
+    say = _words(f)
+    assert "ground that joins the river while it is outside this box, about 53,215 km², enters with it at" in say
+    assert "1 of it is ground that joins a river while it is outside this box" in say
+
+
+def test_D5_two_measures_that_differ_by_more_than_15_percent_are_said_as_a_range():
+    f = dict(FINDING, inflow_area_piece_union_km2=100.0, inflow_area_reach_km2=130.0)
+    assert "draining between about 100 and 130 km² upstream in total" in _words(f)
+    f = dict(FINDING, inflow_area_piece_union_km2=280.0, inflow_area_reach_km2=290.0)
+    assert "draining about 280 km² upstream in total" in _words(f)
+
+
+def test_D6_one_river_says_what_that_river_drains():
+    f = dict(
+        FINDING, inflow_river_count=1, entering_rivers=[{"origin": "hydrorivers", "role": "drives", "side": "west"}]
+    )
+    say = _words(f)
+    assert "what that river drains." in say and "those rivers drain" not in say
