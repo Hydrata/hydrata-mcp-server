@@ -1200,26 +1200,63 @@ def test_D6_with_an_interest_every_sentence_names_its_box_and_there_is_one_cavea
     assert "this box" not in say
 
 
-def test_D1_a_river_that_joins_outside_the_box_is_worded_as_ground_that_joins_it():
+def test_D1_a_river_that_joins_outside_the_box_is_worded_as_new_ground_with_the_river_size():
     f = dict(
         FINDING,
         inflow_river_count=1,
-        flagged_inflows=[{"lon": 144.9, "lat": -30.4, "upstream_area_km2": 53215.0, "reentry": "own_reach"}],
+        flagged_inflows=[
+            {
+                "lon": 144.9,
+                "lat": -30.4,
+                "upstream_area_km2": 53215.0,
+                "new_ground_km2": 53215.0,
+                "river_area_km2": 150000.0,
+                "reentry": "own_reach",
+            }
+        ],
         entering_rivers=[{"origin": "hydrorivers", "role": "inflow", "side": "north", "reentry": "own_reach"}],
     )
     say = _words(f)
-    assert "ground that joins the river while it is outside this box, about 53,215 km², enters with it at" in say
+    assert "brings about 53,215 km² of new ground into this box where it crosses at longitude 144.9000" in say
+    assert "(the river drains about 150,000 km² here)" in say
     assert (
         "At 1 of these crossings the river had already been inside this box: only the ground that joined it while outside"
         in say
     )
 
 
-def test_D5_two_measures_that_differ_by_more_than_15_percent_are_said_as_a_range():
+def test_D3_a_flagged_inflow_whose_new_ground_is_its_whole_size_says_one_figure():
+    f = dict(
+        FINDING,
+        inflow_river_count=1,
+        flagged_inflows=[
+            {
+                "lon": 144.9,
+                "lat": -30.4,
+                "upstream_area_km2": 50000.0,
+                "new_ground_km2": 50000.0,
+                "river_area_km2": 50000.0,
+            }
+        ],
+    )
+    say = _words(f)
+    assert "drains about 50,000 km², too much to extend the terrain to" in say and "new ground" not in say
+
+
+def test_D5_the_total_is_never_said_as_a_range():
+    """ONE area basis (TASK-4892, D2): a server that still sends the piece union is not quoted as a second figure."""
     f = dict(FINDING, inflow_area_piece_union_km2=100.0, inflow_area_reach_km2=130.0)
-    assert "draining between about 100 and 130 km² upstream in total" in _words(f)
-    f = dict(FINDING, inflow_area_piece_union_km2=280.0, inflow_area_reach_km2=290.0)
-    assert "draining about 280 km² upstream in total" in _words(f)
+    assert "between about" not in _words(f) and "draining about" in _words(f)
+
+
+def test_D4_the_margin_words_say_how_big_the_largest_margin_river_is():
+    f = dict(
+        FINDING,
+        margin_river_count=2,
+        margin_rivers=[{"id": 1, "upstream_area_km2": 40.0}, {"id": 2, "upstream_area_km2": 9809.0}],
+    )
+    assert "they are not counted (the largest drains about 9,809 km²)." in _words(f)
+    assert "they are not counted." in _words(dict(FINDING, margin_river_count=2))
 
 
 def test_D6_one_river_says_what_that_river_drains():

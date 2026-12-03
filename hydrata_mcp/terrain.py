@@ -860,21 +860,43 @@ def _name_of(river: dict) -> str | None:
     return _data(name) if name else None
 
 
+def _new_and_size(x: dict) -> tuple[float | None, float | None, bool]:
+    """``(new ground, the river's full size, they differ materially)`` of a flagged inflow (TASK-4892, D3): the flag is judged on the
+    new ground the crossing brings into the box; the river's size is said beside it when it differs by more than 1 % and 1 km²."""
+    gain = _num(x.get("new_ground_km2"))
+    size = _num(x.get("river_area_km2"))
+    if gain is None:
+        gain = _num(x.get("upstream_area_km2"))
+    if gain is None or size is None:
+        return gain, size, False
+    return gain, size, abs(size - gain) > max(0.01 * size, 1.0)
+
+
+def _margin_largest_words(finding: dict) -> str:
+    """`` (the largest drains about M km²)`` from the margin rivers the server lists (empty when it lists none or no area)."""
+    rivers = finding.get("margin_rivers")
+    sizes = [
+        _num(r.get("upstream_area_km2")) for r in (rivers if isinstance(rivers, list) else []) if isinstance(r, dict)
+    ]
+    sizes = [v for v in sizes if v is not None]
+    return f" (the largest drains about {_km2_text(max(sizes))})" if sizes else ""
+
+
 def _inflow_words(x: dict, interest: bool, box_label: str) -> str:
-    """One flagged inflow in words (empty when it has no crossing). A re-entry's inflow is the ground that joined the river
-    outside the box, said so."""
-    lon, lat, km2 = _num(x.get("lon")), _num(x.get("lat")), _num(x.get("upstream_area_km2"))
+    """One flagged inflow in words (empty when it has no crossing): the new ground it brings into the box, and the river's full size
+    beside it when they differ."""
+    lon, lat = _num(x.get("lon")), _num(x.get("lat"))
     if lon is None or lat is None:
         return ""
+    km2, size, differs = _new_and_size(x)
     name = _name_of(x)
     edge = "the terrain box edge " if interest else ""
-    if x.get("reentry"):
-        who = f"{name}: " if name else ""
-        amount = f"about {_km2_text(km2)}" if km2 is not None else "a large area"
+    if differs:
+        subject = f"{name}" if name else "The river"
         return (
-            f"{who}ground that joins the river while it is outside {box_label}, {amount}, enters with it at longitude "
-            f"{lon:.4f}, latitude {lat:.4f}: too much to extend the terrain to, so model part of the catchment, with an "
-            "inflow at that crossing."
+            f"{subject} brings about {_km2_text(km2)} of new ground into {box_label} where it crosses {edge}at longitude "
+            f"{lon:.4f}, latitude {lat:.4f} (the river drains about {_km2_text(size)} here): too much to extend the "
+            "terrain to, so model part of the catchment, with an inflow at that crossing."
         )
     drains = (
         f"drains about {_km2_text(km2)}, too much to extend the terrain to:"
@@ -891,13 +913,18 @@ def _inflow_words(x: dict, interest: bool, box_label: str) -> str:
 
 def _inflow_short(x: dict, box_label: str = "the box", coords: bool = True) -> str:
     """A flagged inflow in a few words (used when the message is long: the 3 largest are named, the rest counted)."""
-    lon, lat, km2 = _num(x.get("lon")), _num(x.get("lat")), _num(x.get("upstream_area_km2"))
+    lon, lat = _num(x.get("lon")), _num(x.get("lat"))
     if lon is None or lat is None:
         return ""
-    name = _name_of(x)
-    what = f"ground that joins it outside {box_label}" if x.get("reentry") else "drains"
+    km2, size, differs = _new_and_size(x)
+    name = _name_of(x) or "A river"
     where = f" at longitude {lon:.4f}, latitude {lat:.4f}" if coords else ""
-    return f"{name or 'A river'} {what} about {_km2_text(km2) if km2 is not None else 'a large area'}{where}."
+    if differs:
+        return (
+            f"{name} brings about {_km2_text(km2)} of new ground into {box_label}{where} (the river drains about "
+            f"{_km2_text(size)} here)."
+        )
+    return f"{name} drains about {_km2_text(km2) if km2 is not None else 'a large area'}{where}."
 
 
 def _reentry_words(counted: list[dict], box_label: str) -> str:
@@ -987,7 +1014,7 @@ def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[st
     raw_inflows = finding.get("flagged_inflows")
     inflows = sorted(
         [x for x in (raw_inflows if isinstance(raw_inflows, list) else []) if isinstance(x, dict)],
-        key=lambda x: -(_num(x.get("upstream_area_km2"), 0) or 0),
+        key=lambda x: -(_new_and_size(x)[0] or 0),
     )
     interest = bool(finding.get("interest"))
     box_label = "the terrain box" if interest else "this box"
@@ -997,7 +1024,8 @@ def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[st
     if n_margin:
         margin = (
             f" {_plural_words(n_margin, 'other mapped river enters', 'other mapped rivers enter')} {box_label} but "
-            f"{_pl(n_margin, 'does', 'do')} not flow to {drew}: {_pl(n_margin, 'it is', 'they are')} not counted."
+            f"{_pl(n_margin, 'does', 'do')} not flow to {drew}: {_pl(n_margin, 'it is', 'they are')} not counted"
+            f"{_margin_largest_words(finding)}."
         )
     # crossings listed but not counted again (water that left the box and came back) are said on every path
     contained = ""
@@ -1099,19 +1127,7 @@ def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[st
     where = f" on its {_join_and(sides)} {'edge' if len(sides) == 1 else 'edges'}" if sides else ""
     flows = f" and {_pl(n_counted, 'flows', 'flow')} to {drew}" if interest else ""
     words = f"{_plural_words(n_counted, 'mapped river enters', 'mapped rivers enter')} {box_label}{where}{flows}"
-    union, reach = _num(finding.get("inflow_area_piece_union_km2")), _num(finding.get("inflow_area_reach_km2"))
-    if (
-        total is not None
-        and union is not None
-        and reach is not None
-        and min(union, reach) > 0
-        and (max(union, reach) > 1.15 * min(union, reach))
-    ):
-        words += (
-            f", draining between about {_km2_words(min(union, reach))} and {_km2_text(max(union, reach))} "
-            "upstream in total"
-        )
-    elif total is not None:
+    if total is not None:
         words += f", draining about {_km2_text(total)} upstream in total"
     words += f" ({cite})."
     share = _num(finding.get("box_share_of_total_pct"))
