@@ -1349,3 +1349,36 @@ def test_N9_the_outline_caution_names_the_terrain_box_when_an_interest_is_set():
         not_covered_reason="outline_beyond_box",
     )
     assert "extends a little beyond the box on the north edge" in _words(g)
+
+
+def test_4892_one_margin_river_does_not_say_the_largest():
+    f = dict(FINDING, margin_river_count=1, margin_rivers=[{"id": 2, "upstream_area_km2": 9809.0}])
+    assert "the largest" not in _words(f) and "it is not counted." in _words(f)
+
+
+def test_4892_a_flagged_inflow_always_carries_its_coordinates_at_every_level():
+    from hydrata_mcp.terrain import _catchment_parts
+
+    f = dict(
+        FINDING,
+        inflow_river_count=1,
+        flagged_inflows=[
+            {"lon": 144.9, "lat": -30.4, "upstream_area_km2": 5e4, "new_ground_km2": 5e4, "river_area_km2": 5e4}
+        ],
+    )
+    for level in (0, 1, 2):
+        body, _offer = _catchment_parts(f, False, level)
+        assert "longitude 144.9000, latitude -30.4000" in body, level
+
+
+def test_4892_an_offer_beside_a_flagged_inflow_says_plainly_the_inflow_is_still_needed():
+    f = dict(
+        FINDING,
+        inflow_river_count=1,
+        suggested_box=[38.987, -6.975, 39.283, -6.766],
+        flagged_inflows=[
+            {"lon": 144.9, "lat": -30.4, "upstream_area_km2": 5e4, "new_ground_km2": 5e4, "river_area_km2": 5e4}
+        ],
+    )
+    say = _words(f)
+    assert "does not hold the river flagged above: it still needs an inflow at the crossing" in say

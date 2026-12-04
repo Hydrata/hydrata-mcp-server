@@ -818,6 +818,13 @@ def _offer_words(finding: dict, fetched: bool, level: int = 0) -> str:
             f"terrain of the upstream area, or {_EXTERNAL}."
         )
     drew = _drew_words(finding)
+    if finding.get("flagged_inflows") and level < 2:
+        # plain words: the offer is for the ground the box can hold; the flagged inflow(s) still need an inflow at the crossing
+        n_flag = len(finding["flagged_inflows"]) if isinstance(finding["flagged_inflows"], list) else 1
+        drew = (
+            f"The suggested box does not hold the {_pl(n_flag, 'river', 'rivers')} flagged above: "
+            f"{_pl(n_flag, 'it still needs', 'they still need')} an inflow at the crossing. {drew}"
+        )
     reason = _offer_reason(finding) if level < 2 else ""
     if reason:
         drew = f"{reason} {drew}"
@@ -873,13 +880,13 @@ def _new_and_size(x: dict) -> tuple[float | None, float | None, bool]:
 
 
 def _margin_largest_words(finding: dict) -> str:
-    """`` (the largest drains about M km²)`` from the margin rivers the server lists (empty when it lists none or no area)."""
+    """`` (the largest drains about M km²)`` from the margin rivers the server lists: only when more than one is listed (empty when it lists none or no area)."""
     rivers = finding.get("margin_rivers")
     sizes = [
         _num(r.get("upstream_area_km2")) for r in (rivers if isinstance(rivers, list) else []) if isinstance(r, dict)
     ]
     sizes = [v for v in sizes if v is not None]
-    return f" (the largest drains about {_km2_text(max(sizes))})" if sizes else ""
+    return f" (the largest drains about {_km2_text(max(sizes))})" if len(sizes) > 1 else ""
 
 
 def _inflow_words(x: dict, interest: bool, box_label: str) -> str:
@@ -1153,13 +1160,13 @@ def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[st
     if level == 0:
         inflow_words = [_inflow_words(x, interest, box_label) for x in named]
     else:
-        inflow_words = [_inflow_short(x, box_label, coords=level == 1) for x in named]
+        inflow_words = [_inflow_short(x, box_label, coords=True) for x in named]
     inflow_words = [w for w in inflow_words if w]
     words += "".join(f" {w}" for w in inflow_words)
     if inflow_words and level == 2:
         words += (
             f" {'It and ' + str(rest) + ' ' + _pl(rest, 'other is', 'others are') if rest else 'It is'} too large to "
-            f"extend to: model part of the catchment, with an inflow at "
+            f"extend to: put an inflow at "
             f"{'each crossing (see the flagged inflows)' if rest else 'its crossing'}."
         )
     elif inflow_words and (level or rest):
@@ -1218,7 +1225,7 @@ def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[st
         if n_unlocated:
             bits.append(
                 f"{_plural_words(n_unlocated, 'counted river is', 'counted rivers are')} not placed on the HydroBASINS "
-                "pieces (counted by their own upstream area)"
+                "pieces (counted by their own area)"
             )
         if names and len(names) == len(counted):
             bits.append("the direction of the OpenStreetMap-named rivers is not yet verified")
