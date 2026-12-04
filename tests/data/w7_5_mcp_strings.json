@@ -93,7 +93,7 @@
   {
    "name": "SIDES_NOT_AVAILABLE",
    "old": "This result was made before lines had an upstream side, so both sides of the line count. Run it again (delineate_catchments with this delineation_id and mode) to get its sections.",
-   "new": "No upstream-side sections: this result predates them. Run it again (delineate_catchments with this delineation_id and mode)."
+   "new": "No catchment-side sections: this result predates them. Run it again (delineate_catchments with this delineation_id and mode)."
   },
   {
    "name": "_sides_words (lead)",

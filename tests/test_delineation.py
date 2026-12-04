@@ -1521,7 +1521,7 @@ async def test_sections_a_result_made_before_sides_says_to_run_it_again(_server)
     respx.get(ONE).mock(return_value=httpx.Response(200, json=doc))
     data = await _read(_server, timeout_seconds=0)
     assert data["sections"] is None
-    assert "No upstream-side sections: this result predates them. Run it again" in data["say_to_user"]
+    assert "No catchment-side sections: this result predates them. Run it again" in data["say_to_user"]
 
 
 @respx.mock

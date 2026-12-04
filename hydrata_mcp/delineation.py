@@ -242,7 +242,7 @@ SIDE_ARGUMENT_HELP = (
     "The reply names the side per section."
 )
 SIDES_NOT_AVAILABLE = (
-    "No upstream-side sections: this result predates them. Run it again (delineate_catchments with this "
+    "No catchment-side sections: this result predates them. Run it again (delineate_catchments with this "
     "delineation_id and run_again=True)."
 )
 
