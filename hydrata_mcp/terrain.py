@@ -2045,3 +2045,409 @@ async def terrain_profile(
     if profile and len(with_level) < len(profile):
         say += f" {len(profile) - len(with_level)} sample(s) have no ground level."
     return json.dumps({"profile": profile, "lowest": lowest, "summary": summary, "say_to_user": say}, indent=2)
+
+
+# ---------------------------------------------------------------------------
+# TASK-4898 (W3.2, epic 4882) - extend the terrain to the catchment.
+#
+# Three wrappers over /projects/<id>/terrain/extend-to-catchment/ (TASK-4897):
+#   extend_terrain_to_catchment  estimate first (GET estimate/, fetches nothing); the job starts only with start=true
+#   get_terrain_extension        waits for the job (bounded, resumable), then says the datum outcome and what was carried
+#   cancel_terrain_extension     stops a job an agent started
+# Every number in the words comes from the API's reply; the sentences the API wrote are relayed, never re-derived.
+# Refusals and the agent ceiling are worded as what to do next: ask the person to start it in the map, or offer an external
+# catchment. The words with the offer are at most _LIMIT characters, as the catchment words are.
+# ---------------------------------------------------------------------------
+EXTEND_PATH = "/projects/{project_id}/terrain/extend-to-catchment/"
+EXTEND_LIVE_STATES = frozenset({"fetching", "merging", "handing_over", "running"})
+EXTEND_TERMINAL_STATES = frozenset({"done", "failed", "cancelled"})
+EXTERNAL_OFFER_WORDS = (
+    "Instead, offer the person an external catchment: the HydroSHEDS catchment upstream of the terrain, with a hydrograph "
+    "applied where its water enters (their own series, or a constant flow)."
+)
+ASK_PERSON_WORDS = (
+    "Ask the person to start it in the map: open the project, choose the terrain, then Extend terrain to the catchment."
+)
+PARTIAL_WARNING = (
+    "Until the terrain reaches the whole catchment, do not use the partial catchment as the model boundary without telling "
+    "the person which ground is left out."
+)
+
+
+def _sentence(value) -> str:
+    """A sentence from the API as one string ending in a full stop; '' when it is not text."""
+    text = value.strip() if isinstance(value, str) else ""
+    return text if not text or text[-1] in ".!?" else text + "."
+
+
+def _fit(builder) -> str:
+    """The words from ``builder(level)`` for the first level (0 full, 1 shorter, 2 shortest) within :data:`_LIMIT`."""
+    text = ""
+    for level in (0, 1, 2):
+        text = builder(level)
+        if len(text) <= _LIMIT:
+            break
+    return text
+
+
+def _carry_words(carry, level: int) -> str:
+    """What would be carried over, and what would not, from the estimate's ``carry`` (the API's own counts and sentences)."""
+    if not isinstance(carry, dict):
+        return ""
+    fixes = carry.get("drainage_corrections") or {}
+    kept = len(fixes.get("carried") or [])
+    left = fixes.get("not_carried") or []
+    out = [f"Carried over: {_plural_words(kept, 'drainage correction', 'drainage corrections')}."]
+    if left:
+        why = _sentence(left[0].get("reason")) if level == 0 and isinstance(left[0], dict) else ""
+        out.append(
+            f"Not carried: {_plural_words(len(left), 'correction', 'corrections')}{' (' + why.rstrip('.') + ')' if why else ''}."
+        )
+    if level < 2:
+        levels = _sentence((carry.get("levels_datum") or {}).get("sentence"))
+        if levels:
+            out.append(levels)
+    if level == 0:
+        dismissed = _sentence((carry.get("dismissals") or {}).get("sentence"))
+        if dismissed:
+            out.append(dismissed)
+    return " ".join(out)
+
+
+def _estimate_extend_words(plan: dict) -> str:
+    """The estimate as words to say before anything starts: size, source, time range, datum rule, what is carried, the ceiling."""
+    ceiling = plan.get("agent_ceiling") or {}
+    blocked = bool(ceiling) and ceiling.get("allowed_for_you") is False
+
+    def build(level: int) -> str:
+        parts = [_sentence(plan.get("sentence"))]
+        rule = _sentence(plan.get("datum_rule"))
+        if rule:
+            parts.append(
+                rule
+                if level == 0
+                else "Your terrain keeps its own datum and heights; the added ground is shifted to it by the difference "
+                "measured where the two meet, and you are told if that cannot be measured."
+            )
+        parts.append(_carry_words(plan.get("carry"), level))
+        if blocked:
+            parts.append(
+                f"An agent may not start this one: {_sentence(ceiling.get('sentence'))} {EXTERNAL_OFFER_WORDS}"
+            )
+        else:
+            parts.append(
+                "Nothing was fetched. Tell the person this estimate and ask whether to go ahead; call again with "
+                "start=true only after they say yes."
+            )
+        return " ".join(p for p in parts if p)
+
+    return _fit(build)
+
+
+def _refusal_words(refusal: dict, fallback: str = "") -> str:
+    """A refusal as what to do next. When it carries the external-catchment offer, the offer is said once, after the reason."""
+    reason = _sentence((refusal or {}).get("sentence")) or _sentence(fallback) or "Hydrata did not give a reason."
+    offer = (refusal or {}).get("offer")
+    if isinstance(offer, dict):
+        said = _sentence(offer.get("sentence"))
+        if said and said not in reason:
+            reason = f"{reason} {said}"
+        return (
+            f"{reason} Nothing was fetched and nothing changed. Ask the person whether they have their own terrain that covers "
+            f"the whole catchment, or whether to offer an external catchment instead. {PARTIAL_WARNING}"
+        )
+    return f"{reason} Nothing was fetched and nothing changed. Tell the person."
+
+
+def _extend_summary(doc: dict) -> dict:
+    return {
+        k: doc.get(k)
+        for k in ("id", "state", "mode", "terrain_id", "new_terrain_id", "result_terrain_id", "delineation_id")
+    }
+
+
+def _extension_id(doc) -> int | None:
+    value = doc.get("id") if isinstance(doc, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _extend_panel(delineation_id) -> dict:
+    return {"panel": "catchments", "line": delineation_id} if delineation_id else {"panel": "inputs"}
+
+
+@_tool("extend_terrain_to_catchment")
+async def extend_terrain_to_catchment(
+    project_id: Annotated[int, "The project ID (Contributor rights; a launch-level key to start)"],
+    delineation_id: Annotated[
+        int | None,
+        "The line to run again on the larger terrain (default: the project's only line; several lines need a choice)",
+    ] = None,
+    terrain_id: Annotated[
+        int | None, "The terrain to extend (default: the line's terrain, else the newest ready one)"
+    ] = None,
+    box: Annotated[
+        list[float] | None,
+        "Optional larger area, [min_lon, min_lat, max_lon, max_lat] in WGS84 degrees; omit to use the box the line's "
+        "partial-catchment warning (or the catchment check) suggests. It always includes the terrain's own area.",
+    ] = None,
+    start: Annotated[
+        bool,
+        "False (default): only the estimate, nothing is fetched. True: start it. Set True only after you told the person "
+        "the estimate and they said yes.",
+    ] = False,
+) -> str:
+    """Extend a terrain that covers only part of its catchment, then run the same line again on the larger ground.
+
+    Use it when a line's result carries a partial-catchment warning (or the catchment check says the terrain stops short):
+    extend the terrain BEFORE you use a partial catchment as the model boundary, or tell the person what ground is left out.
+    The first call (start false) fetches nothing: it returns the estimate (area, source or merge, time as a range, the datum
+    rule, what is carried over and the agent ceiling). Tell the person, and call again with start=true only after they say yes.
+    It never waits on the job: it returns at once with the job; follow it with get_terrain_extension. A larger area than an
+    agent may start (the ceiling), or one over the source's limits, is refused in words with what to do next: ask the person
+    to start it in the map, or offer an external catchment. The old terrain is kept; scenarios already built on it are not changed.
+    """
+    if box is not None and _bbox_args(box) is None:
+        raise ToolError(_BBOX_REFUSAL.replace("bbox", "box", 1))
+    base = EXTEND_PATH.format(project_id=project_id)
+    ids = {"delineation_id": delineation_id, "terrain_id": terrain_id}
+    ids = {k: v for k, v in ids.items() if v is not None}
+
+    if not start:
+        params = {**ids, **({"box": _q(box)} if box is not None else {})}
+        # a 4xx (a malformed id or box, several lines and none named) raises with the API's own sentence, as every read does
+        body = await client.get(f"{base}estimate/", params=params or None)
+        reply, status = (body if isinstance(body, dict) else {"response": body}), 200
+        if not reply.get("allowed"):
+            result = {"outcome": "refused", "http_status": status, "estimate": reply, "refusal": reply.get("refusal")}
+            say = _refusal_words(reply.get("refusal") or {})
+            result["next_step"] = "Do not start it. Tell the person; offer their own terrain or an external catchment."
+            await _hand_back(
+                result,
+                project_id,
+                {"refusal": (reply.get("refusal") or {}).get("code")},
+                say,
+                **_extend_panel(delineation_id),
+            )
+            return json.dumps(result, indent=2)
+        ceiling = reply.get("agent_ceiling") or {}
+        result = {
+            "outcome": "estimate",
+            "estimate": reply,
+            "agent_may_start": ceiling.get("allowed_for_you") is not False,
+        }
+        result["next_step"] = (
+            "Tell the person the estimate and ask whether to go ahead; call again with start=true only after they say yes."
+            if result["agent_may_start"]
+            else f"An agent may not start this: {ASK_PERSON_WORDS}"
+        )
+        summary = {
+            k: reply.get(k) for k in ("area_km2", "old_area_km2", "mode", "terrain_id", "delineation_id", "box")
+        } | {"time_seconds": (reply.get("time") or {}).get("seconds"), "over_agent_ceiling": ceiling.get("over")}
+        await _hand_back(
+            result, project_id, summary, _estimate_extend_words(reply), **_extend_panel(reply.get("delineation_id"))
+        )
+        return json.dumps(result, indent=2)
+
+    payload = {**ids, **({"box": box} if box is not None else {})}
+    body, status = await client.post(base, json=payload, raise_for_status=False)
+    if status >= 500:
+        raise ToolError(f"Hydrata API returned {status} for POST {base}: {str(body)[:300]}")
+    reply = body if isinstance(body, dict) else {"response": body}
+    code = reply.get("error_code")
+    if status in (200, 202):
+        job_id = _extension_id(reply)
+        again = status == 200 or reply.get("already_running")
+        est = reply.get("estimate") or {}
+        time_words = _sentence((est.get("time") or {}).get("sentence"))
+        say = (
+            (
+                f"The same extension is already running (job {job_id}); nothing more was fetched. "
+                if again
+                else f"Extending the terrain to the catchment has started (job {job_id}): {reply.get('step') or 'fetching'}. "
+            )
+            + (f"{time_words} " if time_words else "")
+            + "The old terrain is kept. Follow it with get_terrain_extension; it can take a long time, so do not wait in a loop."
+        )
+        result = {
+            "outcome": "already_running" if again else "started",
+            "http_status": status,
+            "extension": reply,
+            "next_step": f"Call get_terrain_extension(project_id={project_id}, extension_id={job_id}) until it is done.",
+        }
+        await _hand_back(result, project_id, _extend_summary(reply), say, **_extend_panel(reply.get("delineation_id")))
+        return json.dumps(result, indent=2)
+    result: dict = {"outcome": "refused", "http_status": status, "error_code": code, "hydrata_reply": reply}
+    if status == 422:
+        say = _refusal_words(reply.get("refusal") or {}, reply.get("detail"))
+        result["next_step"] = "Do not start it. Tell the person; offer their own terrain or an external catchment."
+    elif status == 403 and code == "AGENT_CEILING":
+        say = (
+            f"{_sentence(reply.get('detail'))} Nothing was fetched. {ASK_PERSON_WORDS} Or offer an external catchment instead: "
+            "the HydroSHEDS catchment upstream of the terrain, with a hydrograph applied where its water enters."
+        )
+        result["next_step"] = f"Do not try a smaller box to get round it. {ASK_PERSON_WORDS}"
+    elif status == 403:
+        say = f"{_sentence(reply.get('detail'))} Nothing was fetched. {ASK_PERSON_WORDS}"
+        result["next_step"] = ASK_PERSON_WORDS
+    elif status == 409 and code == "EXTEND_ALREADY_RUNNING":
+        live = reply.get("extension") or {}
+        job_id = _extension_id(live)
+        say = (
+            f"A different extension of this project's terrain is already running (job {job_id}), so this one was not started. "
+            "Wait for it with get_terrain_extension, or cancel it with cancel_terrain_extension if you started it."
+        )
+        result["next_step"] = f"Call get_terrain_extension(project_id={project_id}, extension_id={job_id})."
+    else:
+        say = f"{_sentence(reply.get('detail')) or f'HTTP {status}.'} Nothing was fetched and nothing changed."
+    await _hand_back(
+        result, project_id, {"http_status": status, "error_code": code}, say, **_extend_panel(delineation_id)
+    )
+    return json.dumps(result, indent=2)
+
+
+def _progress_words(doc: dict) -> str:
+    run = doc.get("run") if isinstance(doc.get("run"), dict) else {}
+    progress = _num(run.get("progress"))
+    return (
+        f" The line's run is {progress:.0f}% processed."
+        if progress is not None and doc.get("state") == "running"
+        else ""
+    )
+
+
+def _done_words(doc: dict) -> str:
+    """Done: the API's own summary (catchments, datum outcome), then what was carried and not, and what is still partial."""
+    carried = doc.get("carried") if isinstance(doc.get("carried"), dict) else {}
+    fixes = carried.get("drainage_corrections") or {}
+    kept = len(fixes.get("carried") or [])
+    left = fixes.get("not_carried") or []
+    new_id = doc.get("result_terrain_id") or doc.get("new_terrain_id")
+
+    def build(level: int) -> str:
+        parts = [_sentence(doc.get("summary"))]
+        if new_id:
+            parts.append(f"The new terrain is terrain {new_id}.")
+        parts.append(f"Carried to it: {_plural_words(kept, 'drainage correction', 'drainage corrections')}.")
+        if left:
+            why = _sentence(left[0].get("reason")) if level == 0 and isinstance(left[0], dict) else ""
+            parts.append(
+                f"Not carried: {_plural_words(len(left), 'correction', 'corrections')}{' (' + why.rstrip('.') + ')' if why else ''}."
+            )
+        levels = carried.get("levels_datum") or {}
+        if levels.get("carried") and levels.get("datum") and level < 2:
+            parts.append(f"Your levels stay on {_data(str(levels['datum']))}.")
+        dismissals = _sentence((carried.get("dismissals") or {}).get("sentence"))
+        if dismissals and level < 2:
+            parts.append(dismissals)
+        still = carried.get("partial_catchment_warnings_left")
+        if isinstance(still, int) and still > 0:
+            parts.append(
+                f"The line still has {_plural_words(still, 'partial-catchment warning', 'partial-catchment warnings')}: read them with "
+                f"get_delineation and tell the person which ground is left out. {PARTIAL_WARNING}"
+            )
+        old = _sentence((carried.get("old_terrain") or {}).get("sentence"))
+        if old and level == 0:
+            parts.append(old)
+        return " ".join(p for p in parts if p)
+
+    return _fit(build)
+
+
+@_tool("get_terrain_extension")
+async def get_terrain_extension(
+    project_id: Annotated[int, "The project ID"],
+    extension_id: Annotated[
+        int | None,
+        "`extension_id` from extend_terrain_to_catchment; omit to read the project's live job, else its latest one",
+    ] = None,
+    timeout_seconds: Annotated[
+        int,
+        "How long this call keeps polling before it returns `timed_out` (default 110, ceiling 110). "
+        "0 = one read, no waiting.",
+    ] = POLL_DEFAULT_TIMEOUT_SECONDS,
+    poll_interval_seconds: Annotated[float, "Seconds between polls (default 5)"] = 5.0,
+) -> str:
+    """Wait for an extension of the terrain to the catchment, the way get_terrain_merge waits for a merge.
+
+    Returns `outcome` (done | failed | cancelled | timed_out | none), the job's `extension` (state, step, run, what was
+    carried) and, once done, the height-datum outcome (measured, or not measured and so not shifted), what was carried to
+    the new terrain and what was not, and whether the line still has partial-catchment warnings. `timed_out` is normal:
+    the job can take many hours, so read again later; do not wait in a loop. It never starts a second job. Read-only for the
+    caller (reading moves the job on only for a key that may start it). Relay `say_to_user`.
+    """
+    base = EXTEND_PATH.format(project_id=project_id)
+    if extension_id is None:
+        listing = await client.get(base)
+        pick = (listing.get("live") or listing.get("latest")) if isinstance(listing, dict) else None
+        extension_id = _extension_id(pick)
+        if extension_id is None:
+            result = {"outcome": "none", "extension": None}
+            say = "This project has no extension of the terrain to the catchment, running or finished."
+            await _hand_back(result, project_id, {"extension": None}, say, panel="inputs")
+            return json.dumps(result, indent=2)
+
+    async def fetch():
+        return await client.get(f"{base}{extension_id}/")
+
+    doc, polls, elapsed, timed_out = await _poll_until(
+        fetch, lambda d: (d or {}).get("state") in EXTEND_TERMINAL_STATES, timeout_seconds, poll_interval_seconds
+    )
+    doc = doc if isinstance(doc, dict) else {}
+    state = doc.get("state")
+    outcome = state if state in EXTEND_TERMINAL_STATES else "timed_out"
+    result: dict = {"outcome": outcome, "state": state, "polls": polls, "elapsed_seconds": elapsed, "extension": doc}
+    if outcome == "done":
+        say = _done_words(doc)
+    elif outcome == "failed":
+        failure = doc.get("failure") if isinstance(doc.get("failure"), dict) else {}
+        say = (
+            f"{_sentence(failure.get('sentence') or doc.get('summary')) or 'The extension failed.'} Tell the person; "
+            "start again only if they ask."
+        )
+    elif outcome == "cancelled":
+        say = _sentence(doc.get("summary")) or "The extension was cancelled."
+    else:
+        step = _sentence(doc.get("step")).rstrip(".")
+        say = (
+            f"Still going: {step.lower() if step else state}.{_progress_words(doc)} It can take a long time: tell the person "
+            "and read again later; do not wait in a loop."
+        )
+        result["next_step"] = (
+            f"Read again later with get_terrain_extension(project_id={project_id}, extension_id={extension_id}); do not wait "
+            "in a loop."
+        )
+    await _hand_back(result, project_id, _extend_summary(doc), say, **_extend_panel(doc.get("delineation_id")))
+    return json.dumps(_elide_presigned(result), indent=2)
+
+
+@_tool("cancel_terrain_extension")
+async def cancel_terrain_extension(
+    project_id: Annotated[int, "The project ID (Contributor rights)"],
+    extension_id: Annotated[int, "`extension_id` from extend_terrain_to_catchment"],
+) -> str:
+    """Stop an extension of the terrain that is still running. Only a job an agent started: a person's is theirs to cancel.
+
+    The old terrain, the line's earlier result and anything already carried stay as they are; a larger terrain still being
+    fetched is removed (the reply says so), and one already fetched stays in the project as an ordinary terrain. A job that
+    already finished cannot be cancelled: the reply says so.
+    """
+    path = f"{EXTEND_PATH.format(project_id=project_id)}{extension_id}/cancel/"
+    body, status = await client.post(path, json={}, raise_for_status=False)
+    if status >= 500:
+        raise ToolError(f"Hydrata API returned {status} for POST {path}: {str(body)[:300]}")
+    reply = body if isinstance(body, dict) else {"response": body}
+    if status < 400:
+        say = _sentence(reply.get("summary")) or "The extension was cancelled."
+        result = {"outcome": "cancelled", "http_status": status, "extension": reply}
+        await _hand_back(result, project_id, _extend_summary(reply), say, **_extend_panel(reply.get("delineation_id")))
+        return json.dumps(result, indent=2)
+    detail = _sentence(reply.get("detail")) or f"HTTP {status}."
+    result = {
+        "outcome": "refused",
+        "http_status": status,
+        "error_code": reply.get("error_code"),
+        "hydrata_reply": reply,
+    }
+    tail = " Ask the person to cancel it in the browser." if reply.get("error_code") == "AGENT_KEY_SCOPE" else ""
+    await _hand_back(result, project_id, {"http_status": status}, f"{detail} Nothing changed.{tail}", panel="inputs")
+    return json.dumps(result, indent=2)

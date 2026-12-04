@@ -295,6 +295,36 @@
   },
   {
     "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Cancel an extension of the terrain"
+    },
+    "description": "Stop an extension of the terrain that is still running. Only a job an agent started: a person's is theirs to cancel.\n\nThe old terrain, the line's earlier result and anything already carried stay as they are; a larger terrain still being\nfetched is removed (the reply says so), and one already fetched stays in the project as an ordinary terrain. A job that\nalready finished cannot be cancelled: the reply says so.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "extension_id": {
+          "description": "`extension_id` from extend_terrain_to_catchment",
+          "type": "integer"
+        },
+        "project_id": {
+          "description": "The project ID (Contributor rights)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id",
+        "extension_id"
+      ],
+      "type": "object"
+    },
+    "name": "cancel_terrain_extension",
+    "title": "Cancel an extension of the terrain"
+  },
+  {
+    "annotations": {
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": false,
@@ -1350,6 +1380,75 @@
       "idempotentHint": false,
       "openWorldHint": false,
       "readOnlyHint": false,
+      "title": "Extend the terrain to the catchment (estimate first)"
+    },
+    "description": "Extend a terrain that covers only part of its catchment, then run the same line again on the larger ground.\n\nUse it when a line's result carries a partial-catchment warning (or the catchment check says the terrain stops short):\nextend the terrain BEFORE you use a partial catchment as the model boundary, or tell the person what ground is left out.\nThe first call (start false) fetches nothing: it returns the estimate (area, source or merge, time as a range, the datum\nrule, what is carried over and the agent ceiling). Tell the person, and call again with start=true only after they say yes.\nIt never waits on the job: it returns at once with the job; follow it with get_terrain_extension. A larger area than an\nagent may start (the ceiling), or one over the source's limits, is refused in words with what to do next: ask the person\nto start it in the map, or offer an external catchment. The old terrain is kept; scenarios already built on it are not changed.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "box": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional larger area, [min_lon, min_lat, max_lon, max_lat] in WGS84 degrees; omit to use the box the line's partial-catchment warning (or the catchment check) suggests. It always includes the terrain's own area."
+        },
+        "delineation_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The line to run again on the larger terrain (default: the project's only line; several lines need a choice)"
+        },
+        "project_id": {
+          "description": "The project ID (Contributor rights; a launch-level key to start)",
+          "type": "integer"
+        },
+        "start": {
+          "default": false,
+          "description": "False (default): only the estimate, nothing is fetched. True: start it. Set True only after you told the person the estimate and they said yes.",
+          "type": "boolean"
+        },
+        "terrain_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The terrain to extend (default: the line's terrain, else the newest ready one)"
+        }
+      },
+      "required": [
+        "project_id"
+      ],
+      "type": "object"
+    },
+    "name": "extend_terrain_to_catchment",
+    "title": "Extend the terrain to the catchment (estimate first)"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
       "title": "Register an uploaded terrain"
     },
     "description": "Step 2 of a terrain import: register the PUT GeoTIFF as a Terrain and start the import.\n\nNeeds a launch-level agent key (the import can start AWS Batch); a read or\ndraft key gets 403 AGENT_LEVEL_INSUFFICIENT — the user creates a launch key\non the site's Agents page (/agents/).\n\nCall this only after the presigned PUT returned 200. Creates the Terrain row\n(status `creating`) and queues the import chain — reproject to UTM, publish\nthe layer + hillshade, style — which also seeds the project's six default\nboundary, friction, inflow, rainfall, building and mesh-region rows.\nReturns 202 with the terrain record; keep its `id` for get_terrain. A 400 UPLOAD_NOT_FOUND\nmeans no object is at `staging_key`: the PUT did not land (check its status\ncode and Content-Type) — do not retry finalize until it has.\n\nHeights the user says are on the ellipsoid (raw GPS or satellite heights): pass\nconvert_to_egm2008=True so a sea-level (EGM2008) copy is made after the import. For a\nterrain already in Hydrata, use convert_terrain_datum instead.",
@@ -1956,6 +2055,53 @@
     },
     "name": "get_terrain",
     "title": "Wait for a terrain import"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Wait for an extension of the terrain"
+    },
+    "description": "Wait for an extension of the terrain to the catchment, the way get_terrain_merge waits for a merge.\n\nReturns `outcome` (done | failed | cancelled | timed_out | none), the job's `extension` (state, step, run, what was\ncarried) and, once done, the height-datum outcome (measured, or not measured and so not shifted), what was carried to\nthe new terrain and what was not, and whether the line still has partial-catchment warnings. `timed_out` is normal:\nthe job can take many hours, so read again later; do not wait in a loop. It never starts a second job. Read-only for the\ncaller (reading moves the job on only for a key that may start it). Relay `say_to_user`.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "extension_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`extension_id` from extend_terrain_to_catchment; omit to read the project's live job, else its latest one"
+        },
+        "poll_interval_seconds": {
+          "default": 5.0,
+          "description": "Seconds between polls (default 5)",
+          "type": "number"
+        },
+        "project_id": {
+          "description": "The project ID",
+          "type": "integer"
+        },
+        "timeout_seconds": {
+          "default": 110,
+          "description": "How long this call keeps polling before it returns `timed_out` (default 110, ceiling 110). 0 = one read, no waiting.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_terrain_extension",
+    "title": "Wait for an extension of the terrain"
   },
   {
     "annotations": {
