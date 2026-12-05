@@ -237,12 +237,12 @@ def _phase_of(job: dict) -> str:
 
 
 SIDE_ARGUMENT_HELP = (
-    "Upstream side looking from the line's start to its end: 'left', 'right', or 'automatic' (default: each section "
+    "Catchment side looking from the line's start to its end: 'left', 'right', or 'automatic' (default: each section "
     "takes the side most ground arrives from). Pass a side only when the person said which side the water comes from. "
     "The reply names the side per section."
 )
 SIDES_NOT_AVAILABLE = (
-    "No upstream-side sections: this result predates them. Run it again (delineate_catchments with this "
+    "No catchment-side sections: this result predates them. Run it again (delineate_catchments with this "
     "delineation_id and run_again=True)."
 )
 
@@ -276,7 +276,7 @@ def _sides_words(doc: dict) -> str | None:
     count = len(sections)
     sides = doc.get("sides") or {}
     who = "Sides set by hand." if sides.get("set_by_hand") else "Sides chosen automatically."
-    words = f"Upstream side, {count} section{'' if count == 1 else 's'}: {each}. {who}"
+    words = f"Catchment side, {count} section{'' if count == 1 else 's'}: {each}. {who}"
     left_out = (doc.get("ground_left_out") or {}).get("sentence")
     if left_out:
         words += f" {left_out}"
@@ -630,7 +630,7 @@ async def delineate_catchments(
     confirms it in the browser. No tool ticks a diversion or confirms; only a person confirms. A diversion an agent
     ticks waits until a person accepts it on the map. There is no tool that deletes a delineation or moves its line.
 
-    The line has an upstream side for each section (`side`): Hydrata adopts the side most ground arrives from unless
+    The line has a catchment side for each section (`side`): Hydrata adopts the side most ground arrives from unless
     you pass one, and ground on a section's downstream side is left out (one sentence says how much). Every reply with a
     result names the side used per section; relay it.
 
@@ -740,9 +740,9 @@ async def delineate_catchments(
         "Made by an agent, unreviewed: only a person confirms it. " + _estimate_words(estimate)
     )
     say += (
-        f" Upstream side: {side}, as asked."
+        f" Catchment side: {side}, as asked."
         if side in ("left", "right")
-        else " Upstream side: automatic. The result names the side per section."
+        else " Catchment side: automatic. The result names the side per section."
     )
     if this.get("can_take_hours"):
         say += " It can take many hours. The person can close the map."
