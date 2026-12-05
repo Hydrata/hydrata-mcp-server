@@ -141,6 +141,11 @@ def _elide_presigned(value):
 # ---------------------------------------------------------------------------
 POLL_DEFAULT_TIMEOUT_SECONDS = 110
 POLL_MAX_TIMEOUT_SECONDS = 110
+# TASK-4898 fix round: a read of a launch-level key can run the server's advance(), so no caller may poll faster than every 2 s
+# (the fastest default, observations') or read more than 40 times in one call (110 s at the 5 s default is 23 reads).
+# A call that hits the cap returns the same resumable `timed_out` answer.
+POLL_MIN_INTERVAL_SECONDS = 2.0
+POLL_MAX_READS = 40
 
 
 def _token_cap_spent() -> bool:
@@ -184,7 +189,7 @@ async def _poll_until(fetch, is_terminal, timeout_seconds, poll_interval_seconds
     token_budget = token_wait_budget()
     if token_budget is not None:
         timeout_seconds = max(0.0, min(timeout_seconds, token_budget))
-    poll_interval_seconds = max(0.0, float(poll_interval_seconds))
+    poll_interval_seconds = max(POLL_MIN_INTERVAL_SECONDS, float(poll_interval_seconds))
     started = time.monotonic()
     polls = 0
     while True:
@@ -194,7 +199,7 @@ async def _poll_until(fetch, is_terminal, timeout_seconds, poll_interval_seconds
             timed_out = False
             break
         remaining = timeout_seconds - (time.monotonic() - started)
-        if remaining <= 0:
+        if remaining <= 0 or polls >= POLL_MAX_READS:
             timed_out = True
             break
         await asyncio.sleep(min(poll_interval_seconds, remaining))

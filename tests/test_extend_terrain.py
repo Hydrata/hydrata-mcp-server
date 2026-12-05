@@ -317,6 +317,7 @@ async def test_extend_terrain_a_double_start_is_the_same_job_and_says_nothing_mo
 @respx.mock
 async def test_extend_terrain_ceiling_refusal_tells_the_agent_to_ask_the_person_or_offer_an_external_catchment(_server):
     _base_map()
+    # the server's own sentence (extend_terrain.ceiling_doc in /opt/hydrata/apps/gn_anuga)
     detail = (
         "This extension is too large for an agent to start: 3,000 km² is over the 2,500 km² an agent may extend. Ask the person "
         "to start it in the browser: open the project, choose the terrain, then Extend terrain to the catchment."
@@ -331,7 +332,7 @@ async def test_extend_terrain_ceiling_refusal_tells_the_agent_to_ask_the_person_
     data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", {"project_id": 42, "start": True}))
     assert data["outcome"] == "refused" and data["error_code"] == "AGENT_CEILING" and data["http_status"] == 403
     say = _say(data)
-    assert "3,000 km²" in say and "Ask the person to start it in the map" in say and "external catchment" in say
+    assert "3,000 km²" in say and "Ask the person to start it in the browser" in say and "external catchment" in say
     assert "Nothing was fetched" in say and "smaller box" in data["next_step"]
 
 
@@ -619,3 +620,236 @@ async def test_extend_terrain_the_done_words_stay_within_1300_with_the_longest_i
     assert len(say) <= 1300, len(say)
     for caveat in ("raised by 0.42 m", "Not carried: 12 corrections", "3 partial-catchment warnings", "left out"):
         assert caveat in say, caveat
+
+
+# ---------------------------------------------------------------------------
+# TASK-4898 fix round: start only on a real true, true next steps per refusal code, no repeated words, real server sentences.
+# ---------------------------------------------------------------------------
+
+# Copied from /opt/hydrata/apps/gn_anuga/delineation_service.py (PERSON_OWNS_DETAIL), the start 403 AGENT_KEY_SCOPE sentence.
+PERSON_OWNS_DETAIL = "Only a person can change this delineation: a person made or confirmed it."
+# Copied from /opt/hydrata/apps/gn_anuga/api_extend_terrain.py (ExtendCancelView.post and ExtendStartView.post / ceiling_doc).
+CANCEL_SCOPE_DETAIL = (
+    "A person started this extension, so only a person may cancel it. Ask the person to cancel it in the browser."
+)
+CANCEL_OVER_DETAIL = "This extension is already over, so there is nothing to cancel."
+# Copied from /opt/hydrata/apps/gn_anuga/extend_terrain.py (the Refused(...) sentences).
+SERVER_REFUSALS = {
+    "TERRAIN_FOOTPRINT_UNKNOWN": (
+        "Hydrata cannot tell where this terrain is, so it cannot work out what to add around it. Re-add the terrain, or add "
+        "one that covers the whole catchment."
+    ),
+    "NO_LARGER_CATCHMENT": (
+        "No larger catchment was found for this terrain: the check has no mapped river or catchment to extend to here."
+    ),
+    "NOTHING_TO_EXTEND": (
+        "The terrain already covers the whole catchment the check found, so there is nothing to extend."
+    ),
+    "SOURCE_NOT_COVERED": (
+        "Copernicus GLO-30 covers only 60% of the larger area, so a larger terrain from it would have holes. "
+        + OFFER["sentence"]
+    ),
+    "TERRAIN_RESOLUTION_UNKNOWN": (
+        "Hydrata cannot tell how fine your terrain is, so it cannot size the merge. Add the terrain again, or use a terrain "
+        "that covers the whole catchment."
+    ),
+    "OWN_TERRAIN_COARSER": (
+        "Your terrain (30 m) is coarser than FABDEM (10 m), so putting it on top would lose detail. Merge the terrains "
+        "yourself, or use a terrain that covers the whole catchment."
+    ),
+    "EXTEND_TOO_LARGE": TOO_LARGE,
+}
+OFFER_CODES = {
+    "NO_LARGER_CATCHMENT",
+    "EXTEND_TOO_LARGE",
+    "SOURCE_NOT_COVERED",
+    "TERRAIN_FOOTPRINT_UNKNOWN",
+    "TERRAIN_RESOLUTION_UNKNOWN",
+}
+
+
+@respx.mock
+@pytest.mark.parametrize("value", ["yes", "true", "True", 1, "1", "on", 0, "false", None, "", 1.0, [True]])
+async def test_extend_terrain_starts_only_on_a_real_json_true(_server, value):
+    _base_map()
+    post = respx.post(ROOT).mock(return_value=httpx.Response(202, json=JOB_FETCHING))
+    est = respx.get(ESTIMATE).mock(return_value=httpx.Response(200, json=PLAN))
+    data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", {"project_id": 42, "start": value}))
+    assert not post.called and not est.called
+    assert data["outcome"] == "not_started"
+    say = data["say_to_user"]
+    assert "Nothing was started" in say and "start must be true" in say
+
+
+@respx.mock
+async def test_extend_terrain_a_real_true_still_starts(_server):
+    _base_map()
+    post = respx.post(ROOT).mock(return_value=httpx.Response(202, json=JOB_FETCHING))
+    data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", {"project_id": 42, "start": True}))
+    assert post.call_count == 1 and data["outcome"] == "started"
+
+
+@respx.mock
+@pytest.mark.parametrize("code", sorted(SERVER_REFUSALS))
+@pytest.mark.parametrize("via", ["estimate", "start"])
+async def test_extend_terrain_each_server_refusal_code_has_its_own_true_next_step(_server, code, via):
+    _base_map()
+    refusal = {"code": code, "sentence": SERVER_REFUSALS[code]}
+    if code in OFFER_CODES:
+        refusal["offer"] = OFFER
+    if via == "estimate":
+        respx.get(ESTIMATE).mock(return_value=httpx.Response(200, json={"allowed": False, "refusal": refusal}))
+        args = {"project_id": 42}
+    else:
+        body = {"error_code": code, "detail": refusal["sentence"], "refusal": refusal}
+        respx.post(ROOT).mock(return_value=httpx.Response(422, json=body))
+        args = {"project_id": 42, "start": True}
+    data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", args))
+    say, step = _say(data), data["next_step"]
+    assert say.startswith(SERVER_REFUSALS[code][:40]) and len(say) <= 1300 and "Nothing was fetched" in say
+    assert say.count(OFFER["sentence"]) <= 1
+    if code == "NOTHING_TO_EXTEND":
+        for text in (say, step):
+            assert "external catchment" not in text and "their own terrain" not in text
+        assert "already covers" in step
+    if code == "OWN_TERRAIN_COARSER":
+        for text in (say, step):
+            assert "external catchment" not in text
+        assert "merge" in step.lower()
+    if code in ("TERRAIN_FOOTPRINT_UNKNOWN", "TERRAIN_RESOLUTION_UNKNOWN"):
+        assert "add the terrain again" in step.lower() or "re-add" in step.lower()
+    if code in ("EXTEND_TOO_LARGE", "SOURCE_NOT_COVERED", "NO_LARGER_CATCHMENT"):
+        assert "external catchment" in step
+
+
+@respx.mock
+async def test_extend_terrain_an_unknown_refusal_code_gets_a_generic_next_step_that_invents_nothing(_server):
+    _base_map()
+    refusal = {"code": "SOMETHING_NEW", "sentence": "Something new went wrong."}
+    respx.get(ESTIMATE).mock(return_value=httpx.Response(200, json={"allowed": False, "refusal": refusal}))
+    data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", {"project_id": 42}))
+    for text in (_say(data), data["next_step"]):
+        assert "external catchment" not in text and "their own terrain" not in text
+    assert "Do not start it" in data["next_step"] and "Something new went wrong." in _say(data)
+
+
+@respx.mock
+async def test_extend_terrain_a_very_long_refusal_is_fitted_to_1300(_server):
+    _base_map()
+    refusal = {"code": "EXTEND_TOO_LARGE", "sentence": "Too big. " * 300, "offer": OFFER}
+    respx.get(ESTIMATE).mock(return_value=httpx.Response(200, json={"allowed": False, "refusal": refusal}))
+    data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", {"project_id": 42}))
+    assert len(_say(data)) <= 1300 and "Nothing was fetched" in _say(data)
+
+
+@respx.mock
+async def test_extend_terrain_ceiling_403_says_ask_the_person_once(_server):
+    _base_map()
+    detail = (
+        "This extension is too large for an agent to start: 3,000 km² is over the 2,500 km² an agent may extend. Ask the person "
+        "to start it in the browser: open the project, choose the terrain, then Extend terrain to the catchment."
+    )
+    body = {"error_code": "AGENT_CEILING", "detail": detail, "ceiling": {"over": True}, "area_km2": 3000.0}
+    respx.post(ROOT).mock(return_value=httpx.Response(403, json=body))
+    data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", {"project_id": 42, "start": True}))
+    for text in (_say(data), data["next_step"]):
+        assert text.lower().count("ask the person") <= 1
+    assert _say(data).lower().count("ask the person") == 1 and "ask the person" in data["next_step"].lower()
+
+
+@respx.mock
+async def test_extend_terrain_start_scope_403_uses_the_real_server_sentence_and_asks_once(_server):
+    _base_map()
+    body = {"error_code": "AGENT_KEY_SCOPE", "detail": PERSON_OWNS_DETAIL}
+    respx.post(ROOT).mock(return_value=httpx.Response(403, json=body))
+    data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", {"project_id": 42, "start": True}))
+    say = _say(data)
+    assert (
+        PERSON_OWNS_DETAIL in say
+        and say.count("Ask the person to start it in the map") == 1
+        and "Nothing was fetched" in say
+    )
+
+
+@respx.mock
+async def test_extend_terrain_cancel_403_uses_the_real_server_sentence_and_asks_once(_server):
+    _base_map()
+    respx.post(CANCEL).mock(
+        return_value=httpx.Response(403, json={"error_code": "AGENT_KEY_SCOPE", "detail": CANCEL_SCOPE_DETAIL})
+    )
+    data = _tool_json(await _call_as_caller(_server, "cancel_terrain_extension", {"project_id": 42, "extension_id": 9}))
+    say = _say(data)
+    assert say.lower().count("ask the person") == 1 and "Nothing changed" in say and len(say) <= 1300
+
+
+@respx.mock
+async def test_extend_terrain_cancel_409_uses_the_real_server_sentence(_server):
+    _base_map()
+    respx.post(CANCEL).mock(
+        return_value=httpx.Response(409, json={"error_code": "NOTHING_RUNNING", "detail": CANCEL_OVER_DETAIL})
+    )
+    data = _tool_json(await _call_as_caller(_server, "cancel_terrain_extension", {"project_id": 42, "extension_id": 9}))
+    assert CANCEL_OVER_DETAIL in _say(data)
+
+
+@respx.mock
+async def test_extend_terrain_cancel_404_is_worded_plainly(_server):
+    _base_map()
+    respx.post(CANCEL).mock(
+        return_value=httpx.Response(404, json={"detail": "No TerrainExtension matches the given query."})
+    )
+    data = _tool_json(await _call_as_caller(_server, "cancel_terrain_extension", {"project_id": 42, "extension_id": 9}))
+    say = _say(data)
+    assert "TerrainExtension" not in say and "That terrain extension was not found in this project." in say
+
+
+@respx.mock
+async def test_extend_terrain_poll_404_is_worded_plainly(_server):
+    _base_map()
+    respx.get(JOB).mock(
+        return_value=httpx.Response(404, json={"detail": "No TerrainExtension matches the given query."})
+    )
+    result = await _call_as_caller(_server, "get_terrain_extension", {"project_id": 42, "extension_id": 9})
+    text = json.dumps(result)
+    assert "TerrainExtension" not in text and "That terrain extension was not found in this project." in text
+
+
+async def test_poll_until_enforces_a_minimum_interval_and_a_maximum_number_of_reads(_server, monkeypatch):
+    import asyncio
+    import time
+
+    from hydrata_mcp import _helpers
+
+    clock = {"t": 0.0}
+    slept = []
+
+    async def fake_sleep(seconds):
+        slept.append(seconds)
+        clock["t"] += seconds
+
+    monkeypatch.setattr(time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    reads = []
+
+    async def fetch():
+        reads.append(1)
+        return {"status": "running"}
+
+    _v, polls, _elapsed, timed_out = await _helpers._poll_until(fetch, lambda v: False, 110, 0)
+    assert timed_out is True and polls == len(reads) <= _helpers.POLL_MAX_READS
+    assert min(slept) >= 2.0 and _helpers.POLL_MIN_INTERVAL_SECONDS >= 2.0
+    # a negative or tiny interval is raised to the floor too, and the read cap holds when the floor is lowered
+    slept.clear()
+    reads.clear()
+    clock["t"] = 0.0
+    await _helpers._poll_until(fetch, lambda v: False, 110, -3)
+    assert min(slept) >= 2.0
+    monkeypatch.setattr(_helpers, "POLL_MIN_INTERVAL_SECONDS", 0.1)
+    reads.clear()
+    clock["t"] = 0.0
+    _v, polls, _elapsed, timed_out = await _helpers._poll_until(fetch, lambda v: False, 110, 0)
+    assert polls == len(reads) == _helpers.POLL_MAX_READS and timed_out is True
+    # timeout 0 is still exactly one read
+    reads.clear()
+    _v, polls, _e, timed_out = await _helpers._poll_until(fetch, lambda v: False, 0, 0)
+    assert polls == 1 and timed_out is True
