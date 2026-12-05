@@ -2168,7 +2168,7 @@ _REFUSAL_STEPS = {
         "carry on with the terrain and the line you have."
     ),
     "OWN_TERRAIN_COARSER": (
-        "Do not start it. The person's terrain is finer than the ground it would be merged with, so tell them to merge "
+        "Do not start it. The person's terrain is coarser than the ground it would be merged with, so tell them to merge "
         "terrains themselves (merge_terrains, highest priority first) or to use a terrain that covers the whole catchment."
     ),
     _FOOTPRINT_CODE: (
@@ -2195,7 +2195,7 @@ def _refusal_next_step(refusal) -> str:
 
 def _refusal_words(refusal: dict, fallback: str = "") -> str:
     """A refusal as what to do next, for its own code. A refusal that carries the external-catchment offer says it once, after
-    the reason; one that does not (the terrain already covers the catchment, the person's terrain is finer) makes none up."""
+    the reason; one that does not (the terrain already covers the catchment, the person's terrain is coarser) makes none up."""
     refusal = refusal if isinstance(refusal, dict) else {}
     code = refusal.get("code")
     reason = _sentence(refusal.get("sentence")) or _sentence(fallback) or "Hydrata did not give a reason."
