@@ -8,18 +8,21 @@ propose_hydrograph_value  - POST sub-catchments/<id>/hydrograph-proposals/: {key
 list_hydrograph_runs      - GET  hms-runs/?network=<id>: the run history, newest first.
 get_hydrograph_run        - GET  hms-runs/<id>/: status, Draft and unaccepted values, the results or the ensemble summary, the
                             engine line.
-preview_hydrograph_run    - POST hms-runs/preview/: the run count and formula, no cost, nothing stored.
+preview_hydrograph_run    - POST hms-runs/preview/: the event count and formula, no cost, nothing stored.
 request_hydrograph_run    - POST hms-runs/ (after a preview): an agent may ask for a run (H6, no ceiling); Project History
-                            credits it to the owner of the key.
-set_hydrograph_statistic  - PATCH hms-runs/<id>/ {"statistic"}: Mean or Median of an ensemble, without running again.
+                            credits it to the owner of the key. It starts a Batch job, so it is a SPENDS_COMPUTE tool.
 
-Design rainfall is the run request's own `rain` {kind: 'design', aep_pcts, durations_min}: the project's rainfall table and, in
-Australia, the ten ARR temporal patterns of its ARR Data Hub record; no separate derive tool is needed (TASK-4031 is met by it).
-The engine is named only in the engine line the API gives (`engine.line`).
+There is NO tool that switches a run's Mean or Median: the statistic is the engineer's choice (glossary, Pattern), so a person
+switches it in Hydrata. A run reply says which statistic is in use. An agent may pick the statistic of a run it requests itself.
+
+The design rainfall of a run is the run request's own `rain` {kind: 'design', aep_pcts, durations_min}. Reading and deriving a
+design storm (the TimeSeries a rain-on-grid input uses) is in design_rainfall.py (TASK-4031). Counts inside one hydrograph run are
+EVENTS (glossary: Event, Hydrograph run): the tool text never calls them storms or runs. Machine keys keep the API's names
+(`storms`, `storm_count`). The engine is named only in the engine line the API gives (`engine.line`).
 """
 
 import json
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from fastmcp.exceptions import ToolError
 
@@ -31,6 +34,10 @@ ACCEPT_RULE = (
     "An agent proposes a value and a person must accept it in Hydrata (the Hydrographs step, Accept). You cannot accept, "
     "revert, reject or edit a value, and no tool does: say it is waiting and ask the person to accept it."
 )
+STATISTIC_RULE = (
+    "The statistic (Mean or Median of the patterns) is the engineer's choice: no tool switches it. A person switches it in "
+    "Hydrata, on the Hydrographs step; a run starts on the Mean."
+)
 NO_SCENARIOS = (
     "No flood scenarios use these hydrographs yet (events and scenarios are not built), so there is no count of 2D runs "
     "to give."
@@ -40,8 +47,9 @@ EXPORT_NOTE = (
     "The full series stay in Hydrata: the run's exports (hydrograph-csv, network-csv, settings-csv, network-gpkg, "
     "model-zip) are a person's download."
 )
-MAX_STORMS_SHOWN = 200
+MAX_EVENTS_SHOWN = 200
 LOCATIONS_SAID = 5
+OUTLET = "Outlet"
 
 
 def _path(project_id, sub_catchments_id, tail):
@@ -60,21 +68,61 @@ def _plural(count, word, many=None):
     return f"{count} {word if count == 1 else many or word + 's'}"
 
 
-async def _send(method, path, payload=None):
-    """The API's answer and status; a 4xx is returned (to be told by name), a 5xx is an error."""
-    if method == "PATCH":
-        body, status = await client.patch(path, json=payload, raise_for_status=False)
-    else:
-        body, status = await client.post(path, json=payload, raise_for_status=False)
+def _pct(value):
+    return f"{value:g}" if isinstance(value, (int, float)) and not isinstance(value, bool) else str(value)
+
+
+def _what_sentence(what: dict) -> str:
+    """What a run was, in the glossary's words (Event, Pattern): the counts inside one hydrograph run are events. Built from the
+    API's machine keys, never from its own sentence."""
+    kind = what.get("kind")
+    if kind == "ensemble":
+        durations = what.get("durations_min") or []
+        patterns, events = what.get("patterns_per_duration"), what.get("storms")
+        return (
+            f"{_pct(what.get('aep_pct'))}% AEP, {_plural(len(durations), 'duration')} x "
+            f"{_plural(patterns if isinstance(patterns, int) else 0, 'pattern')} = "
+            f"{_plural(events if isinstance(events, int) else 0, 'event')}"
+        )
+    if kind == "storm":
+        return "one event"
+    return "one typed rainfall series"
+
+
+def _what(run: dict) -> dict:
+    what = run.get("what") or {}
+    return {**what, "sentence": _what_sentence(what)}
+
+
+def _outlet_first(keys, kinds=None):
+    """The Outlet leads: it is the headline number of a run. `kinds` maps a location to its kind where the API gives one."""
+    kinds = kinds or {}
+    keys = list(keys)
+    return sorted(
+        keys, key=lambda k: 0 if k == OUTLET or kinds.get(k) == "outlet" else 1
+    )  # sorted is stable: the rest keep order
+
+
+async def _send(path, payload=None):
+    """The API's answer to a POST and its status; a 4xx is returned (to be told by name), a 5xx is an error."""
+    body, status = await client.post(path, json=payload, raise_for_status=False)
     if status >= 500:
-        raise ToolError(f"Hydrata API returned {status} for {method} {path}: {str(body)[:300]}")
+        raise ToolError(f"Hydrata API returned {status} for POST {path}: {str(body)[:300]}")
     return body, status
 
 
-async def _refusal(body, status, what):
+def refusal_text(body, status, what, *, accept_rule=False):
+    """A refusal (R11 {code, params, detail}) told by name, with its params. The accept rule only where a value is proposed."""
     result = _refused(body, status, what)
+    reply = body if isinstance(body, dict) else {}
     say = result.pop("say_to_user")
-    result.update(say_to_user=say, rule=ACCEPT_RULE)
+    if isinstance(reply.get("code"), str):
+        result["code"] = reply["code"]
+    if isinstance(reply.get("params"), dict) and reply["params"]:
+        result["params"] = reply["params"]
+    result["say_to_user"] = say
+    if accept_rule:
+        result["rule"] = ACCEPT_RULE
     return json.dumps(result, indent=2)
 
 
@@ -148,10 +196,11 @@ async def propose_hydrograph_value(
         "`reach:R<node>` (a reach) or `diversion:D<node>` (a diversion)",
     ],
     value: Annotated[
-        str | float | dict[str, str | float | None],
+        str | float | dict[str, str | float | list[list[float]] | None],
         "The value: a method name for `transform` and `loss_method`, a number for `reach_speed_m_s` (m/s), and an object of "
         'the fields to set for the others, for example {"speed": 2.0} or {"method": "muskingum_cunge", "width": 8}. '
-        "A reach's lag_min is worked out from its length and speed: propose those.",
+        'A diversion table rule is a list of [inflow, diverted] pairs in m3/s, for example {"kind": "table", "table": '
+        "[[0, 0], [10, 5]]}. A reach's lag_min is worked out from its length and speed: propose those.",
     ],
     basis: Annotated[
         str, "REQUIRED: why, in 1 to 300 characters: the measurement, the source or the reasoning a person can check"
@@ -175,9 +224,9 @@ async def propose_hydrograph_value(
     path = _path(project_id, sub_catchments_id, "hydrograph-proposals/")
     if version is not None:
         path += f"?version={int(version)}"
-    body, status = await _send("POST", path, payload)
+    body, status = await _send(path, payload)
     if status >= 400:
-        return await _refusal(body, status, "the proposal")
+        return refusal_text(body, status, "the proposal", accept_rule=True)
     proposal = body if isinstance(body, dict) else {}
     result = {
         "outcome": "proposed",
@@ -216,7 +265,9 @@ def _row(run: dict) -> dict:
     return {
         "id": run.get("id"),
         "status": run.get("status"),
-        "what": (run.get("what") or {}).get("sentence"),
+        "what": _what_sentence(run.get("what") or {}),
+        "network": run.get("network"),
+        "network_version": run.get("network_version"),
         "asked_by": _asked_by(run.get("asked_by") or {}),
         "created_at": run.get("created_at"),
         "started_at": run.get("started_at"),
@@ -228,6 +279,7 @@ def _row(run: dict) -> dict:
         "out_of_date": run.get("out_of_date"),
         "out_of_date_reason": run.get("out_of_date_reason"),
         "retry_of": run.get("retry_of"),
+        "can_try_again": bool(run.get("can_try_again")),
         "error": run.get("error"),
     }
 
@@ -239,10 +291,10 @@ async def list_hydrograph_runs(
         int | None, "Only the runs of this set of sub-catchments (default: every set of the project)"
     ] = None,
 ) -> str:
-    """List the hydrograph runs of a project (newest first): what each was (AEP, durations, patterns), who asked (a person,
-    or an agent on whose key), its status, its engine line, whether it is a Draft (made from values not accepted), the
-    Mean or Median shown and whether it is out of date (the settings changed since). Times are UTC with their offset.
-    Read one with get_hydrograph_run. Read-only.
+    """List the hydrograph runs of a project (newest first): what each was (AEP, durations, patterns, events), who asked
+    (a person, or an agent on whose key), its status, its engine line, whether it is a Draft (made from values not
+    accepted), the Mean or Median shown and whether it is out of date (the settings changed since). Times are UTC with
+    their offset. Read one with get_hydrograph_run. Read-only.
     """
     doc = await client.get(
         _runs(project_id), params={"network": sub_catchments_id} if sub_catchments_id is not None else None
@@ -254,7 +306,7 @@ async def list_hydrograph_runs(
         by_status[str(row["status"])] = by_status.get(str(row["status"]), 0) + 1
     tally = ", ".join(f"{n} {s}" for s, n in sorted(by_status.items()))
     say = (
-        f"{_plural(len(rows), 'run')}, newest first{f' ({tally})' if tally else ''}. {TIMES_RULE} "
+        f"{_plural(len(rows), 'hydrograph run')}, newest first{f' ({tally})' if tally else ''}. {TIMES_RULE} "
         "A Draft run used values a person has not accepted."
     )
     return json.dumps({"project_id": project_id, "runs": rows, "say_to_user": say}, indent=2)
@@ -284,12 +336,13 @@ def _results(results: dict | None) -> dict | None:
             "excluded_durations": ens.get("excluded_durations"),
             "excluded_locations": ens.get("excluded_locations"),
             "patterns_needed": ens.get("patterns_needed"),
-            "failed_storms": ens.get("failed_storms"),
-            "storm_count": len(ens.get("storms") or []),
+            "failed_storms": ens.get("failed_storms"),  # machine key: the events that failed ({duration_min, pattern})
+            "storm_count": len(ens.get("storms") or []),  # machine key: the number of events in the run
             "design": {
                 loc: {
                     "peak": (d.get("series") or {}).get("peak"),
                     "units": (d.get("series") or {}).get("units"),
+                    "time_of_peak": (d.get("series") or {}).get("time_of_peak"),
                     "n_values": len((d.get("series") or {}).get("values") or []),
                     "statistic": d.get("statistic"),
                     "duration_min": d.get("duration_min"),
@@ -301,22 +354,35 @@ def _results(results: dict | None) -> dict | None:
     return out
 
 
+def _edge_sentence(edge: dict) -> str:
+    """'J1 at 60 min (the shortest of the durations run: 60, 120 min)': from the real {location, duration_min, edge, durations_run}."""
+    side = "shortest" if edge.get("edge") == "first" else "longest"
+    run = ", ".join(str(d) for d in edge.get("durations_run") or [])
+    return f"{edge.get('location')} at {edge.get('duration_min')} min (the {side} of the durations run: {run} min)"
+
+
 def _say_results(run: dict, view: dict) -> str:
     results = view.get("results") or {}
     ens = results.get("ensemble")
     if ens:
         critical = ens.get("critical") or {}
+        names = _outlet_first(critical)
         shown = [
-            f"{loc} {c.get('duration_min')} min {_m3s(c.get('statistic'))} m3/s (design pattern {c.get('design_pattern')})"
-            for loc, c in list(critical.items())[:LOCATIONS_SAID]
+            f"{loc} {critical[loc].get('duration_min')} min {_m3s(critical[loc].get('statistic'))} m3/s "
+            f"(design pattern {critical[loc].get('design_pattern')})"
+            for loc in names[:LOCATIONS_SAID]
         ]
         more = len(critical) - LOCATIONS_SAID
         text = (
             f"{(ens.get('statistic') or '').capitalize()} of the patterns, critical duration per location: "
             f"{'; '.join(shown)}{f'; and {more} more' if more > 0 else ''}."
         )
-        if ens.get("edge_critical"):
-            text += f" Edge-critical (the critical duration is the shortest or longest asked, so a wider range may find a worse one): {', '.join(ens['edge_critical'])}."
+        edges = [e for e in ens.get("edge_critical") or [] if isinstance(e, dict)]
+        if edges:
+            text += (
+                " Edge-critical (the critical duration is the shortest or longest run, so a wider range may find a worse "
+                f"one): {'; '.join(_edge_sentence(e) for e in edges)}."
+            )
         if ens.get("excluded_durations"):
             text += (
                 f" Left out for want of {ens.get('patterns_needed')} patterns: durations {ens['excluded_durations']}."
@@ -325,9 +391,11 @@ def _say_results(run: dict, view: dict) -> str:
     points = results.get("points") or {}
     if not points:
         return ""
+    kinds = {loc: p.get("kind") for loc, p in points.items() if isinstance(p, dict)}
     shown = [
-        f"{loc} {_data(str(p.get('name'))) + ' ' if p.get('name') else ''}{_m3s(p.get('peak'))} m3/s at {p.get('time_of_peak')}"
-        for loc, p in list(points.items())[:LOCATIONS_SAID]
+        f"{loc} {_data(str(points[loc].get('name'))) + ' ' if points[loc].get('name') else ''}"
+        f"{_m3s(points[loc].get('peak'))} m3/s at {points[loc].get('time_of_peak')}"
+        for loc in _outlet_first(points, kinds)[:LOCATIONS_SAID]
     ]
     return f"Peaks: {'; '.join(shown)}."
 
@@ -336,11 +404,12 @@ def _run_view(run: dict) -> dict:
     asked = _asked_by(run.get("asked_by") or {})
     engine = run.get("engine") or {}
     unaccepted = run.get("unaccepted") or []
+    what = _what(run)
     view = {
         "id": run.get("id"),
         "status": run.get("status"),
-        "what": (run.get("what") or {}).get("sentence"),
-        "rain": run.get("what"),
+        "what": what["sentence"],
+        "rain": what,
         "asked_by": asked,
         "created_at": run.get("created_at"),
         "started_at": run.get("started_at"),
@@ -357,6 +426,7 @@ def _run_view(run: dict) -> dict:
         "out_of_date": run.get("out_of_date"),
         "out_of_date_reason": run.get("out_of_date_reason"),
         "retry_of": run.get("retry_of"),
+        "can_try_again": bool(run.get("can_try_again")),
         "error": run.get("error"),
         "results": _results(run.get("results")),
     }
@@ -365,6 +435,8 @@ def _run_view(run: dict) -> dict:
         detail = (run.get("error") or {}).get("detail") or "no reason given"
         say += f" {_data(str(detail))} Ask the person to try it again on the Hydrographs step, or ask for a new one with request_hydrograph_run."
     say += f" {_say_results(run, view)}".rstrip()
+    if view["statistic"]:
+        say += f" Showing the {str(view['statistic']).capitalize()}: {STATISTIC_RULE}"
     if view["draft"]:
         say += f" Draft: {_plural(len(unaccepted), 'value')} not accepted by a person (see `unaccepted`)."
     if view["out_of_date"]:
@@ -381,24 +453,38 @@ async def get_hydrograph_run(
     run_id: Annotated[int, "The run's `id` (list_hydrograph_runs)"],
 ) -> str:
     """Read one hydrograph run: its status, who asked, the engine line, whether it is a Draft and the values not
-    accepted (each with its value and method), and the results. A single storm gives each location's peak (m3/s) and its
+    accepted (each with its value and method), and the results. A one-event run gives each location's peak (m3/s) and its
     time. An ensemble gives, per duration and location, the number of patterns, the Min, Max and the statistic (Mean or
     Median), the design pattern behind it, and per location the critical duration (the one with the highest statistic),
-    the edge-critical locations, and the durations left out for want of ten patterns. The series stay in Hydrata's
-    exports. Quote numbers with their location, duration and statistic. Read-only.
+    the edge-critical locations, and the durations left out for want of ten patterns. The Outlet is said first. The
+    series stay in Hydrata's exports. Quote numbers with their location, duration and statistic. The Mean or Median is
+    the engineer's choice: a person switches it in Hydrata; you cannot. Read-only.
     """
     doc = await client.get(_runs(project_id, f"{run_id}/"))
     return json.dumps(_run_view(doc if isinstance(doc, dict) else {}), indent=2)
 
 
 # ---------------------------------------------------------------------------
-# Runs: preview, request, statistic
+# Runs: preview, request
 # ---------------------------------------------------------------------------
+def _formula(doc: dict) -> str | None:
+    """'1 AEP x 2 durations x 10 patterns = 20 events', from the machine keys (not the API's own sentence)."""
+    aeps, durations = doc.get("aep_pcts") or [], doc.get("durations_min") or []
+    patterns, count = doc.get("patterns_per_duration"), doc.get("run_count")
+    if not durations or not isinstance(patterns, int) or not isinstance(count, int):
+        return None
+    return (
+        f"{_plural(len(aeps) or 1, 'AEP')} x {_plural(len(durations), 'duration')} x {_plural(patterns, 'pattern')} = "
+        f"{_plural(count, 'event')}"
+    )
+
+
 def _preview_view(doc: dict) -> dict:
-    storms = doc.get("storms") or []
+    events = doc.get("storms") or []
     return {
-        "run_count": doc.get("run_count"),
-        "formula": doc.get("formula"),
+        "event_count": doc.get("run_count"),
+        "run_count": doc.get("run_count"),  # machine key of the API: the number of events
+        "formula": _formula(doc),
         "aep_pcts": doc.get("aep_pcts"),
         "durations_min": doc.get("durations_min"),
         "patterns_per_duration": doc.get("patterns_per_duration"),
@@ -407,42 +493,43 @@ def _preview_view(doc: dict) -> dict:
         "cost": doc.get("cost"),
         "flood_scenario_runs": None,
         "flood_scenario_note": NO_SCENARIOS,
-        "storms": storms[:MAX_STORMS_SHOWN],
-        "storms_total": len(storms),
+        "storms": events[:MAX_EVENTS_SHOWN],  # machine key: the events, one per duration and pattern
+        "storms_total": len(events),
     }
 
 
 def _say_preview(view: dict) -> str:
     return (
-        f"{view['run_count']} storms ({view['formula']}), at no cost: nothing is stored or started. {NO_SCENARIOS} "
-        "Say the count to the person before asking for the run."
+        f"{_plural(view['event_count'] or 0, 'event')} ({view['formula'] or 'one event'}), at no cost: nothing is stored or "
+        f"started. {NO_SCENARIOS} Say the count to the person before asking for the run."
     )
 
 
 @_tool("preview_hydrograph_run")
 async def preview_hydrograph_run(
     project_id: Annotated[int, "The project ID"],
-    aep_pcts: Annotated[list[float], "The AEPs as percentages, for example [1] for the 1 % AEP, or [10, 1]"],
-    durations_min: Annotated[list[int], "The storm durations in whole minutes, for example [60, 120]"],
+    aep_pcts: Annotated[list[float], "The AEPs as percentages, for example [1] for the 1% AEP, or [10, 1]"],
+    durations_min: Annotated[list[int], "The durations in whole minutes, for example [60, 120]"],
     arf: Annotated[
         dict[str, float] | None,
         "Opt-in areal reduction factors {duration_min: factor, above 0 and at most 1}. Leave out for none; pass only with "
         "the person's say-so and state the factors",
     ] = None,
 ) -> str:
-    """Preview a design-rainfall hydrograph run: how many storms it would run (AEPs x durations x patterns) and the
-    storms, at no cost: nothing is stored and nothing starts. Say the count and the formula to the person before
+    """Preview a design-rainfall hydrograph run: how many events it would run (AEPs x durations x patterns) and the
+    events, at no cost: nothing is stored and nothing starts. Say the count and the formula to the person before
     request_hydrograph_run. Read-only.
     The rain is the project's design rainfall: its rainfall (IDF) table, which only a person chooses in Design
     criteria, spread by the ten ARR temporal patterns of the project's ARR Data Hub record in Australia (an ensemble:
-    the Mean or Median of the patterns), or by one pattern elsewhere. ARF (areal reduction) is opt-in: none unless you
-    pass `arf` with the person's say-so. Losses are initial and constant loss (IL/CL) in Australia, curve number
-    elsewhere. There is no pre-burst and no baseflow.
+    the Mean or Median of the patterns, ARR 2019), or by one pattern elsewhere. ARF (areal reduction) is opt-in: none
+    unless you pass `arf` with the person's say-so. Losses are initial and constant loss (IL/CL) in Australia, curve
+    number elsewhere. There is no pre-burst and no baseflow.
     No flood scenarios use these hydrographs yet, so the reply gives no count of 2D runs.
     """
-    body, status = await _send("POST", _runs(project_id, "preview/"), {"rain": _rain(aep_pcts, durations_min, arf)})
+
+    body, status = await _send(_runs(project_id, "preview/"), {"rain": _rain(aep_pcts, durations_min, arf)})
     if status >= 400:
-        return await _refusal(body, status, "the preview")
+        return refusal_text(body, status, "the preview")
     view = _preview_view(body if isinstance(body, dict) else {})
     view["say_to_user"] = _say_preview(view)
     return json.dumps(view, indent=2)
@@ -453,43 +540,40 @@ async def request_hydrograph_run(
     project_id: Annotated[int, "The project ID (Contributor rights or above)"],
     sub_catchments_id: Annotated[int, "The set of sub-catchments to run: its `sub_catchments_id`"],
     aep_pct: Annotated[
-        float, "The AEP as a percentage, for example 1 for the 1 % AEP. One AEP per run: ask for each by itself"
+        float, "The AEP as a percentage, for example 1 for the 1% AEP. One AEP per run: ask for each by itself"
     ],
-    durations_min: Annotated[list[int], "The storm durations in whole minutes, for example [60, 120]"],
-    statistic: Annotated[
-        Literal["mean", "median"] | None, "The ensemble statistic to show (default Mean; Median can be switched later)"
-    ] = None,
+    durations_min: Annotated[list[int], "The durations in whole minutes, for example [60, 120]"],
     arf: Annotated[
         dict[str, float] | None,
         "Opt-in areal reduction factors {duration_min: factor}. Leave out for none; pass only with the person's say-so",
     ] = None,
     version: Annotated[int | None, "The version to run (default: the draft, else the latest confirmed)"] = None,
 ) -> str:
-    """Ask for a hydrograph run of a set of sub-catchments on the design rainfall. It previews first and returns the run
-    count and formula (at no cost), then asks. An agent may ask for runs (no ceiling), so say the count to the person
-    first. The run is credited in Project History to the owner of the key (the agent's key name is shown beside it), and
-    it is a Draft while it uses values a person has not accepted. The same inputs as a live run return that run and
-    ask nothing new. Poll with get_hydrograph_run.
+    """Ask for a hydrograph run of a set of sub-catchments on the design rainfall. It starts a model job (a Batch job),
+    at no cost to the project. It previews first and returns the event count and formula, then asks. An agent may ask
+    for runs (no ceiling), so say the count to the person first. The run is credited in Project History to the owner of
+    the key (the agent's key name is shown beside it), and it is a Draft while it uses values a person has not accepted.
+    The same inputs as a live run return that run and ask nothing new. It starts on the Mean; a person switches it to the
+    Median in Hydrata. Poll with get_hydrograph_run.
     The rain is the project's design rainfall: its rainfall (IDF) table, which only a person chooses in Design
     criteria, spread by the ten ARR temporal patterns of the project's ARR Data Hub record in Australia (an ensemble:
-    the Mean or Median of the patterns), or by one pattern elsewhere. ARF (areal reduction) is opt-in: none unless you
-    pass `arf` with the person's say-so. Losses are initial and constant loss (IL/CL) in Australia, curve number
-    elsewhere. There is no pre-burst and no baseflow.
+    the Mean or Median of the patterns, ARR 2019), or by one pattern elsewhere. ARF (areal reduction) is opt-in: none
+    unless you pass `arf` with the person's say-so. Losses are initial and constant loss (IL/CL) in Australia, curve
+    number elsewhere. There is no pre-burst and no baseflow.
     No flood scenarios use these hydrographs yet, so the reply gives no count of 2D runs.
     """
+
     rain = _rain([aep_pct], durations_min, arf)
-    shown, status = await _send("POST", _runs(project_id, "preview/"), {"rain": rain})
+    shown, status = await _send(_runs(project_id, "preview/"), {"rain": rain})
     if status >= 400:
-        return await _refusal(shown, status, "the run")
+        return refusal_text(shown, status, "the run")
     preview = _preview_view(shown if isinstance(shown, dict) else {})
     payload: dict[str, Any] = {"network": sub_catchments_id, "rain": rain}
     if version is not None:
         payload["version"] = version
-    if statistic:
-        payload["statistic"] = statistic
-    body, status = await _send("POST", _runs(project_id), payload)
+    body, status = await _send(_runs(project_id), payload)
     if status >= 400:
-        return await _refusal(body, status, "the run")
+        return refusal_text(body, status, "the run")
     run = body if isinstance(body, dict) else {}
     created = status == 201
     view = _row(run)
@@ -499,6 +583,7 @@ async def request_hydrograph_run(
         "created": created,
         "http_status": status,
         "run": view,
+        "event_count": preview["event_count"],
         "run_count": preview["run_count"],
         "formula": preview["formula"],
         "cost": preview["cost"],
@@ -507,9 +592,9 @@ async def request_hydrograph_run(
     }
     if created:
         result["say_to_user"] = (
-            f"Asked for run {run.get('id')}: {preview['run_count']} storms ({preview['formula']}), at no cost. Project History "
-            f"records it as asked by {asked}: it is credited to the owner of the key. {NO_SCENARIOS} "
-            "Follow it with get_hydrograph_run."
+            f"Asked for run {run.get('id')}: {_plural(preview['event_count'] or 0, 'event')} ({preview['formula']}), at no "
+            f"cost. Project History records it as asked by {asked}: it is credited to the owner of the key. "
+            f"{NO_SCENARIOS} {STATISTIC_RULE} Follow it with get_hydrograph_run."
         )
     else:
         result["say_to_user"] = (
@@ -517,27 +602,3 @@ async def request_hydrograph_run(
             "Project History has no new row."
         )
     return json.dumps(result, indent=2)
-
-
-@_tool("set_hydrograph_statistic")
-async def set_hydrograph_statistic(
-    project_id: Annotated[int, "The project ID (Contributor rights or above)"],
-    run_id: Annotated[int, "The ensemble run's `id`"],
-    statistic: Annotated[
-        Literal["mean", "median"], "Which statistic of the patterns to show: Mean (the default) or Median"
-    ],
-) -> str:
-    """Switch an ensemble run between the Mean and the Median of its patterns. It runs nothing and costs nothing: the
-    same storms are summarised again, and Project History records who switched it. A single storm has no statistic
-    (refused); fewer than ten patterns give none either. Say which you chose and why, and read the new critical values
-    in the reply. Read the run again with get_hydrograph_run.
-    """
-    body, status = await _send("PATCH", _runs(project_id, f"{run_id}/"), {"statistic": statistic})
-    if status >= 400:
-        return await _refusal(body, status, "the switch")
-    view = _run_view(body if isinstance(body, dict) else {})
-    view["say_to_user"] = (
-        f"Switched run {run_id} to the {statistic.capitalize()}. It runs nothing and costs nothing; Project History records "
-        f"who switched it. {view['say_to_user']}"
-    )
-    return json.dumps(view, indent=2)

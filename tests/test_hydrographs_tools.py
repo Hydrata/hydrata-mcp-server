@@ -1,6 +1,9 @@
 """TASK-4849 (epic 4814 W5.5, D16, H6): an agent reads the hydrograph settings, the run history and one run, previews and
 requests a run, and proposes a value; only a person accepts. Recorded shapes are the live replies of the hydrograph API
-(project 1, network 1, runs 4 and 10), trimmed."""
+(project 1, network 1, runs 4 and 10), trimmed, and audited against the code that builds them (hydrology.hydrograph_settings
+settings_doc / value_doc / proposal_doc / role_doc, hydrology.hydrograph_runs run_doc / results_doc / what_it_was / preview,
+hydrology.hms.ensemble.summarise, gn_anuga.api_hms refusals). The API's own sentences ('what.sentence', 'formula') are NOT relied on:
+the fixtures keep the old wording ('storms') on purpose, and the replies are built from the machine keys."""
 
 import json
 from pathlib import Path
@@ -44,8 +47,24 @@ REACH = {
     "label": "Reach R2",
     "name": None,
     "method": "lag",
+    "methods": ["lag", "muskingum_cunge"],
+    "element": {"from": "J2", "to": "J1"},
+    "lag_note": "Lag = length / flood wave speed. It is worked out, not typed: change the length or the speed.",
+    "other_method_fields": {
+        "slope": {
+            "value": 0.01,
+            "unit": "m/m",
+            "source": "default",
+            "default": {"value": 0.01, "source": "the terrain as supplied (fall over length)"},
+        }
+    },
     "fields": {
-        "length": {"value": 10.0, "unit": "m", "source": "default", "default": {"value": 10.0, "source": "the line"}},
+        "length": {
+            "value": 10.0,
+            "unit": "m",
+            "source": "default",
+            "default": {"value": 10.0, "source": "the line (stored reach length)"},
+        },
         "speed": {
             "value": 1.0,
             "unit": "m/s",
@@ -58,6 +77,7 @@ REACH = {
             "source": "default",
             "default": {"value": 0.167, "source": "length over the flood wave speed; worked out, not typed"},
             "read_only": True,
+            "derived_from": ["length", "speed"],
         },
     },
 }
@@ -75,7 +95,11 @@ PROPOSED_REACH = {
         "basis": "Measured 2 m/s in the 1998 flood",
         "proposed_by": {"agent": "claude (hk_ab12)", "key_owner": {"id": 9, "name": "Dana"}},
         "proposed_at": "2026-12-05T01:00:00+00:00",
+        "edited_after": False,
+        "decided_by": None,
+        "decided_at": None,
         "needs_own_accept": False,
+        "needs_own_accept_reason": None,
     },
 }
 SETTINGS_DOC = {
@@ -86,6 +110,11 @@ SETTINGS_DOC = {
     "methods": {
         "transform": {
             "key": "transform",
+            "acceptable": False,
+            "accepted": None,
+            "changed": None,
+            "proposal": None,
+            "choices": ["clark", "snyder"],
             "state": "set",
             "label": "Transform",
             "value": "clark",
@@ -103,23 +132,52 @@ SETTINGS_DOC = {
             "default": {"value": 1.0, "source": "decision D23: 1 m/s unless stated"},
         },
     },
-    "snyder": {"key": "snyder", "state": "not_accepted", "label": "Snyder Ct and Cp", "fields": {}, "applies": False},
+    "snyder": {
+        "key": "snyder",
+        "acceptable": True,
+        "accepted": None,
+        "changed": None,
+        "proposal": None,
+        "state": "not_accepted",
+        "label": "Snyder Ct and Cp",
+        "applies": False,
+        "warnings": [],
+        "fields": {
+            "ct": {
+                "value": None,
+                "unit": "",
+                "source": "default",
+                "default": {"value": None, "source": "the design criteria"},
+            },
+            "cp": {
+                "value": None,
+                "unit": "",
+                "source": "default",
+                "default": {"value": None, "source": "no default: enter it with its basis"},
+            },
+        },
+    },
     "reaches": [REACH, PROPOSED_REACH],
     "diversions": [],
     "proposals": [PROPOSED_REACH["proposal"]],
     "accepted": [],
     "unaccepted": ["reach:R2", "reach:R3"],
+    "land_use": {"note": "Land-use values are accepted on the land-use panel (land-use/accept/)."},
     "used_by_a_run": {"transform": "clark"},
 }
 
 
 def _ensemble_run(**over):
     cell = {"n": 10, "max": 24.697061, "min": 20.901118, "statistic": 22.9756399, "design_pattern": 9}
+    outlet = {**cell, "statistic": 22.9756399}
     run = {
         "id": 10,
         "status": "succeeded",
         "backend": "batch",
         "model_version": "4.14",
+        "image_digest": "sha256:e1ac",
+        "job_id": "job-1",
+        "timings": {"runner_s": 4.27},
         "created_at": "2026-12-05T06:38:44.954721+00:00",
         "started_at": "2026-12-05T06:38:44.957901+00:00",
         "finished_at": "2026-12-05T06:40:18.396862+00:00",
@@ -129,10 +187,11 @@ def _ensemble_run(**over):
         "what": {
             "kind": "ensemble",
             "aep_pct": 1,
+            "window": "rare",
             "durations_min": [60],
             "patterns_per_duration": 10,
             "storms": 10,
-            "sentence": "1 % AEP, 1 duration x 10 patterns = 10 storms",
+            "sentence": "1 % AEP, 1 duration x 10 patterns = 10 storms",  # the API's old wording: never passed on
         },
         "asked_by": {"kind": "person", "user": {"id": 9, "name": "Dana"}, "agent": None, "sentence": "Dana"},
         "engine": ENGINE,
@@ -153,13 +212,49 @@ def _ensemble_run(**over):
             "points": {},
             "ensemble": {
                 "statistic": "mean",
-                "summary": {"60": {"complete": True, "patterns": 10, "locations": {"J1": cell}}},
-                "critical": {"J1": {"statistic": 22.9756399, "duration_min": 60, "design_pattern": 9}},
-                "edge_critical": ["J1"],
+                "summary": {
+                    "60": {
+                        "complete": True,
+                        "patterns": 10,
+                        "succeeded": 10,
+                        "failed": [],
+                        "excluded_locations": [],
+                        "locations": {"J1": cell, "Outlet": outlet},
+                    }
+                },
+                "critical": {
+                    "J1": {"statistic": 22.9756399, "duration_min": 60, "design_pattern": 9},
+                    "Outlet": {"statistic": 22.9756399, "duration_min": 60, "design_pattern": 9},
+                },
+                "edge_critical": [],  # one duration: nothing to be edge of (summarise needs two durations run)
                 "excluded_durations": [],
                 "patterns_needed": 10,
-                "design": {"J1": {"series": {"peak": 23.1, "units": "M3/S", "values": [0.0, 1.0, 23.1]}}},
-                "storms": [{"ok": True, "pattern": 1}] * 10,
+                "design": {
+                    loc: {
+                        "series": {
+                            "peak": 23.1,
+                            "units": "M3/S",
+                            "values": [0.0, 1.0, 23.1],
+                            "volume": 148651.5,
+                            "step_min": 5.0,
+                            "start_utc": "2031-03-15T12:00:00+00:00",
+                            "time_of_peak": "2031-03-15T13:40:00+00:00",
+                        },
+                        "statistic": 22.9756399,
+                        "duration_min": 60,
+                        "design_pattern": 9,
+                    }
+                    for loc in ("J1", "Outlet")
+                },
+                "storms": [
+                    {
+                        "ok": True,
+                        "pattern": 1,
+                        "duration_min": 60,
+                        "locations": {"J1": {"kind": "junction", "peak": 24.4}},
+                    }
+                ]
+                * 10,
                 "failed_storms": [],
                 "excluded_locations": {},
             },
@@ -274,7 +369,7 @@ async def test_propose_without_a_basis_is_refused_before_anything_is_sent(_serve
 async def test_propose_relays_the_apis_refusal_by_name(_server):
     refusal = {
         "code": "method_unknown",
-        "params": {},
+        "params": {"value": "zzz", "allowed": ["clark", "snyder"]},
         "detail": "'zzz' is not written for transform.",
         "error_code": "METHOD_UNKNOWN",
     }
@@ -287,6 +382,7 @@ async def test_propose_relays_the_apis_refusal_by_name(_server):
         )
     )
     assert data["outcome"] == "refused" and data["error_code"] == "METHOD_UNKNOWN"
+    assert data["params"]["allowed"] == ["clark", "snyder"] and "cannot accept" in data["rule"]
     assert "Nothing changed" in data["say_to_user"]
 
 
@@ -317,10 +413,14 @@ async def test_run_history_lists_each_run_with_who_asked_status_and_the_engine_l
     first, second = data["runs"]
     assert first["id"] == 11 and first["status"] == "failed" and first["error"]["code"] == "run_failed"
     assert first["asked_by"]["kind"] == "agent" and first["asked_by"]["agent"] == "claude (hk_ab12)"
-    assert second["what"] == "1 % AEP, 1 duration x 10 patterns = 10 storms"
+    assert (
+        second["what"] == "1% AEP, 1 duration x 10 patterns = 10 events"
+    )  # built from the machine keys, not the API's sentence
+    assert second["network"] == 1 and second["network_version"] == 1 and second["can_try_again"] is False
     assert second["engine"] == "HEC-HMS 4.14" and second["draft"] is True and second["unaccepted_count"] == 2
     assert second["created_at"].endswith("+00:00")
-    assert "2 runs" in data["say_to_user"]
+    assert "2 hydrograph runs" in data["say_to_user"]
+    assert first["can_try_again"] is False
 
 
 @respx.mock
@@ -336,11 +436,16 @@ async def test_one_ensemble_run_gives_the_statistic_the_critical_duration_per_lo
         "design_pattern": 9,
     }
     assert ens["summary"]["60"]["locations"]["J1"]["max"] == 24.697061
-    assert ens["edge_critical"] == ["J1"] and ens["patterns_needed"] == 10
+    assert ens["edge_critical"] == [] and ens["patterns_needed"] == 10
     assert "series" not in json.dumps(ens["design"])  # a series stays in the export, the reply keeps its peak
     assert ens["design"]["J1"]["peak"] == 23.1 and ens["design"]["J1"]["n_values"] == 3
+    assert ens["design"]["J1"]["design_pattern"] == 9 and ens["design"]["J1"]["duration_min"] == 60
     say = data["say_to_user"]
     assert "Mean" in say and "J1" in say and "22.98" in say and "60 min" in say and "design pattern 9" in say
+    assert say.index("Outlet 60 min 22.98") < say.index("J1 60 min")  # the Outlet is said first
+    assert "storm" not in say.lower() and data["what"] == "1% AEP, 1 duration x 10 patterns = 10 events"
+    assert data["rain"]["sentence"] == data["what"] and data["rain"]["storms"] == 10  # the machine key stays
+    assert "a person switches it" in say.lower() or "A person switches it" in say
     assert "Draft" in say and "2 values not accepted" in say and "HEC-HMS 4.14" in say
     assert "hydrograph-csv" in data["export_note"]
 
@@ -353,7 +458,12 @@ async def test_one_single_storm_run_gives_each_location_peak_and_time(_server):
     assert point["peak"] == 39.132666 and point["units"] == "M3/S" and point["time_of_peak"].endswith("+00:00")
     assert point["n_values"] == 3 and "values" not in point
     assert data["draft"] is False and "ensemble" not in data["results"]
-    assert "39.13" in data["say_to_user"] and "one storm" in data["say_to_user"]
+    assert (
+        "39.13" in data["say_to_user"]
+        and "one event" in data["say_to_user"]
+        and "storm" not in data["say_to_user"].lower()
+    )
+    assert "Outlet" in data["say_to_user"]
 
 
 @respx.mock
@@ -393,10 +503,12 @@ async def test_preview_gives_the_run_count_and_formula_at_no_cost_and_names_no_s
         )
     )
     assert _body(route) == {"rain": {"kind": "design", "aep_pcts": [1], "durations_min": [60, 120]}}
-    assert data["run_count"] == 20 and data["formula"].endswith("= 20") and data["cost"]["usd"] == 0.0
+    assert data["run_count"] == 20 and data["formula"].endswith("= 20 events") and data["cost"]["usd"] == 0.0
     assert data["flood_scenario_runs"] is None
     assert "No flood scenarios use these hydrographs yet" in data["say_to_user"]
-    assert "20 storms" in data["say_to_user"] and "no cost" in data["say_to_user"]
+    assert "20 events" in data["say_to_user"] and "no cost" in data["say_to_user"]
+    assert data["formula"] == "1 AEP x 2 durations x 10 patterns = 20 events" and data["event_count"] == 20
+    assert "storm" not in data["say_to_user"].lower() and "rule" not in data  # no accept rule on a preview
 
 
 @respx.mock
@@ -425,6 +537,9 @@ async def test_preview_relays_a_missing_design_rainfall_by_name(_server):
         )
     )
     assert data["outcome"] == "refused" and data["error_code"] == "TEMPORAL_PATTERNS_MISSING"
+    assert (
+        data["code"] == "temporal_patterns_missing" and "rule" not in data and "accept" not in json.dumps(data).lower()
+    )
 
 
 @respx.mock
@@ -445,20 +560,21 @@ async def test_request_a_run_shows_the_count_then_asks_and_says_it_is_credited_i
         await _call_as_caller(
             _server,
             "request_hydrograph_run",
-            {"project_id": 42, "sub_catchments_id": 1, "aep_pct": 1, "durations_min": [60], "statistic": "mean"},
+            {"project_id": 42, "sub_catchments_id": 1, "aep_pct": 1, "durations_min": [60]},
         )
     )
     assert _body(preview)["rain"]["aep_pcts"] == [1]
     assert _body(ask) == {
         "network": 1,
         "rain": {"kind": "design", "aep_pcts": [1], "durations_min": [60]},
-        "statistic": "mean",
-    }
+    }  # no statistic
     assert data["outcome"] == "asked" and data["created"] is True and data["run"]["id"] == 12
-    assert data["run_count"] == 10 and data["formula"].endswith("= 10") and data["flood_scenario_runs"] is None
+    assert data["run_count"] == 10 and data["formula"].endswith("= 10 events") and data["flood_scenario_runs"] is None
+    assert data["run"]["network"] == 1 and data["run"]["network_version"] == 1 and "can_try_again" in data["run"]
     say = data["say_to_user"]
     assert "Project History" in say and "Dana" in say and "claude (hk_ab12)" in say and "no cost" in say
-    assert "10 storms" in say and "No flood scenarios use these hydrographs yet" in say
+    assert "10 events" in say and "storm" not in say.lower() and "No flood scenarios use these hydrographs yet" in say
+    assert "a person switches it" in say.lower()
 
 
 @respx.mock
@@ -501,7 +617,7 @@ async def test_request_relays_a_refusal_of_the_run_itself(_server):
     respx.post(PREVIEW).mock(return_value=httpx.Response(200, json=PREVIEW_DOC))
     refusal = {
         "code": "role_too_low",
-        "params": {},
+        "params": {"role": "viewer", "needed": "contributor"},
         "detail": "Only a project contributor can do this.",
         "error_code": "ROLE_TOO_LOW",
     }
@@ -514,37 +630,14 @@ async def test_request_relays_a_refusal_of_the_run_itself(_server):
         )
     )
     assert data["outcome"] == "refused" and data["error_code"] == "ROLE_TOO_LOW"
+    assert data["params"] == {"role": "viewer", "needed": "contributor"} and "rule" not in data
 
 
-@respx.mock
-async def test_switching_the_statistic_patches_only_the_statistic_and_reads_back_the_new_critical(_server):
-    median = _ensemble_run(statistic="median")
-    median["results"]["ensemble"]["statistic"] = "median"
-    median["results"]["ensemble"]["critical"]["J1"]["statistic"] = 23.262
-    route = respx.patch(f"{RUNS}10/").mock(return_value=httpx.Response(200, json=median))
-    data = _tool_json(
-        await _call_as_caller(
-            _server, "set_hydrograph_statistic", {"project_id": 42, "run_id": 10, "statistic": "median"}
-        )
-    )
-    assert _body(route) == {"statistic": "median"}
-    assert data["statistic"] == "median" and "23.26" in data["say_to_user"]
-    assert "runs nothing" in data["say_to_user"] and "Project History" in data["say_to_user"]
-
-
-@respx.mock
-async def test_switching_a_single_storm_is_refused_by_name(_server):
-    refusal = {
-        "code": "not_an_ensemble_result",
-        "params": {},
-        "detail": "A single storm has no statistic.",
-        "error_code": "NOT_AN_ENSEMBLE_RESULT",
-    }
-    respx.patch(f"{RUNS}4/").mock(return_value=httpx.Response(409, json=refusal))
-    data = _tool_json(
-        await _call_as_caller(_server, "set_hydrograph_statistic", {"project_id": 42, "run_id": 4, "statistic": "mean"})
-    )
-    assert data["outcome"] == "refused" and data["error_code"] == "NOT_AN_ENSEMBLE_RESULT"
+async def test_there_is_no_tool_that_switches_the_statistic_and_the_source_never_patches_a_run(_server):
+    names = {t.name for t in await _server.mcp.list_tools()}
+    assert not [n for n in names if "statistic" in n]
+    src = (SRC / "hydrographs.py").read_text()
+    assert "client.patch" not in src
 
 
 @respx.mock
@@ -565,15 +658,19 @@ async def test_the_module_says_hec_nowhere_but_the_engine_line():
     assert lines == []
 
 
-async def test_tool_texts_use_the_glossary_word_run_and_never_number_a_step(_server):
+async def test_tool_texts_use_the_glossary_words_events_not_storms_and_never_number_a_step(_server):
     mine = {
         t.name: t for t in await _server.mcp.list_tools() if "hydrograph" in t.name and t.name != "get_flow_hydrograph"
     }
-    assert len(mine) == 7
+    assert len(mine) == 6
     for name, tool in mine.items():
         text = f"{tool.description} {json.dumps(tool.parameters)}"
         assert "HEC" not in text.upper().replace("CHECK", ""), name
         assert "step 1" not in text.lower() and "flip" not in text.lower(), name
+        assert "storm" not in text.lower(), (
+            name,
+            "counts inside a hydrograph run are events (glossary: Event, Hydrograph run)",
+        )
     assert "person must accept" in mine["propose_hydrograph_value"].description
     assert "cannot accept" in mine["propose_hydrograph_value"].description
     assert "no flood scenarios" in mine["preview_hydrograph_run"].description.lower()
@@ -581,3 +678,79 @@ async def test_tool_texts_use_the_glossary_word_run_and_never_number_a_step(_ser
         "arf" in mine["preview_hydrograph_run"].description.lower()
         and "pre-burst" in mine["preview_hydrograph_run"].description.lower()
     )
+    assert "events" in mine["preview_hydrograph_run"].description
+
+
+async def test_the_hydrograph_source_never_says_storms_in_a_sentence_it_builds():
+    import ast
+
+    tree = ast.parse((SRC / "hydrographs.py").read_text())
+    docstrings = {
+        id(n.body[0].value)
+        for n in ast.walk(tree)
+        if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef))
+        and n.body
+        and isinstance(n.body[0], ast.Expr)
+        and isinstance(n.body[0].value, ast.Constant)
+    }
+    machine_keys = {"storm", "storms", "storm_count", "failed_storms", "storms_total"}  # the API's own names
+    said = [
+        n.value
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docstrings
+        if "storm" in n.value.lower() and n.value not in machine_keys
+    ]
+    assert said == []
+
+
+async def test_request_hydrograph_run_is_a_compute_spender_with_its_annotations(_server):
+    tool = next(t for t in await _server.mcp.list_tools() if t.name == "request_hydrograph_run")
+    ann = tool.annotations
+    assert ann.read_only_hint is False and ann.destructive_hint is False and "model job" in ann.title
+
+
+# ---------------------------------------------------------------------------
+# The real shapes (audit of the recorded fixtures against the code that builds them)
+# ---------------------------------------------------------------------------
+EDGE_CRITICAL = [
+    {"location": "J1", "duration_min": 60, "edge": "first", "durations_run": [60, 120, 180]},
+    {"location": "Outlet", "duration_min": 180, "edge": "last", "durations_run": [60, 120, 180]},
+]  # hydrology.hms.ensemble.summarise: a list of {location, duration_min, edge, durations_run}
+
+
+@respx.mock
+async def test_edge_critical_in_its_real_shape_is_told_not_crashed_on(_server):
+    run = _ensemble_run()
+    run["results"]["ensemble"]["edge_critical"] = EDGE_CRITICAL
+    respx.get(f"{RUNS}10/").mock(return_value=httpx.Response(200, json=run))
+    data = _tool_json(await _call_as_caller(_server, "get_hydrograph_run", {"project_id": 42, "run_id": 10}))
+    assert data["results"]["ensemble"]["edge_critical"] == EDGE_CRITICAL
+    say = data["say_to_user"]
+    assert "J1 at 60 min (the shortest of the durations run: 60, 120, 180 min)" in say
+    assert "Outlet at 180 min (the longest of the durations run: 60, 120, 180 min)" in say
+
+
+@respx.mock
+async def test_a_person_run_with_no_user_and_an_agent_run_say_who_asked(_server):
+    anon = _ensemble_run(asked_by={"kind": "person", "user": None, "agent": None, "sentence": "a person"})
+    respx.get(f"{RUNS}10/").mock(return_value=httpx.Response(200, json=anon))
+    data = _tool_json(await _call_as_caller(_server, "get_hydrograph_run", {"project_id": 42, "run_id": 10}))
+    assert "asked by a person" in data["say_to_user"]
+
+
+@respx.mock
+async def test_propose_takes_a_table_rule_as_a_list_of_pairs(_server):
+    route = respx.post(PROPOSALS).mock(return_value=httpx.Response(201, json=PROPOSED_REACH["proposal"]))
+    result = await _call_as_caller(
+        _server,
+        "propose_hydrograph_value",
+        {
+            "project_id": 42,
+            "sub_catchments_id": 1,
+            "key": "diversion:D3",
+            "value": {"kind": "table", "table": [[0, 0], [10, 5]]},
+            "basis": "The weir table from the design report",
+        },
+    )
+    assert not result.get("isError"), result
+    assert _body(route)["value"] == {"kind": "table", "table": [[0, 0], [10, 5]]}

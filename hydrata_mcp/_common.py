@@ -333,8 +333,11 @@ mcp = FastMCP(
         "never promise one, and never promise an output or a screen that no tool here produces. "
         "HYDROGRAPHS: get_hydrograph_settings reads every value with its unit and source; propose_hydrograph_value "
         "proposes one with its basis and a person must accept it in Hydrata (you cannot accept, and no tool does). "
-        "preview_hydrograph_run gives the storm count at no cost; say it before request_hydrograph_run, which is credited "
-        "in Project History to the key's owner. "
+        "preview_hydrograph_run gives the event count at no cost; say it before request_hydrograph_run, which is credited "
+        "in Project History to the key's owner. The Mean or Median of a run is the engineer's choice: a person switches it. "
+        "RAINFALL: get_idf_table reads the rainfall tables (depths by AEP and duration, with their source) and "
+        "list_temporal_patterns the patterns; preview_design_storm and derive_design_storm make one design storm as a "
+        "series, attached to nothing. "
         "PERMISSIONS: say once, at the start, that claude.ai will ask to allow each Hydrata tool the first time it "
         "is used, and that Always allow saves the interruptions. "
         "WHEN NO TOOL CAN DO IT: say so plainly, then call suggest_capability once so the Hydrata team "
@@ -447,10 +450,21 @@ TOOL_ANNOTATIONS = {
     "propose_hydrograph_value": ("Propose a hydrograph value (a person accepts it)", False, False, False),
     "list_hydrograph_runs": ("List a project's hydrograph runs", True, False, True),
     "get_hydrograph_run": ("Read one hydrograph run", True, False, True),
-    # a POST, but it only counts the storms: nothing is stored and nothing is spent
-    "preview_hydrograph_run": ("Preview a hydrograph run's storm count", True, False, True),
-    "request_hydrograph_run": ("Ask for a hydrograph run (no cost; credited in Project History)", False, False, False),
-    "set_hydrograph_statistic": ("Switch a run between Mean and Median", False, False, True),
+    # a POST, but it only counts the events: nothing is stored and nothing is spent
+    "preview_hydrograph_run": ("Preview a hydrograph run's event count", True, False, True),
+    # starts a Batch job (SPENDS_COMPUTE); no cost to the project; the same inputs return the live run, so a repeat is safe
+    "request_hydrograph_run": (
+        "Ask for a hydrograph run (starts a model job; credited in Project History)",
+        False,
+        False,
+        True,
+    ),
+    # TASK-4031 (rescoped): the rainfall tables, the patterns, and a design storm as a series. No attach, no table writes.
+    "get_idf_table": ("Read the project's rainfall (IDF) tables", True, False, True),
+    "list_temporal_patterns": ("List the project's temporal patterns", True, False, True),
+    # a POST, but mode 'preview' computes and stores nothing
+    "preview_design_storm": ("Preview a design storm", True, False, True),
+    "derive_design_storm": ("Derive a design storm as a rainfall series", False, False, False),
 }
 
 
