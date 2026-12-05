@@ -226,6 +226,14 @@ mcp = FastMCP(
         "terrain already in Hydrata (it makes a copy and keeps the original). "
         "When no one terrain covers the site well, merge_terrains (highest priority first) and follow it with "
         "get_terrain_merge until ready. "
+        "A PARTIAL CATCHMENT: when a line's result has a partial-catchment warning, or the catchment check says the terrain "
+        "stops short of its catchment, extend the terrain BEFORE you use that catchment as the model boundary: call "
+        "extend_terrain_to_catchment (the estimate first: nothing is fetched), tell the person the area, the time range, "
+        "the datum rule and what is carried over, and call it again with start=true only after they say yes; then follow it "
+        "with get_terrain_extension and relay the datum outcome and what was carried or not carried. If it is refused, or "
+        "over what an agent may start, do not work round it: ask the person to start it in the map, or offer an external "
+        "catchment (the HydroSHEDS catchment upstream, with a hydrograph applied where its water enters). If the terrain "
+        "stays partial, tell the person which ground is left out; never present a partial catchment as the whole. "
         "Never relay the datum Hydrata inferred as fact. When get_terrain or get_project reports a "
         "levels datum mismatch, relay it. "
         "To place a culvert, inflow or boundary on the ground, sample_terrain the points or terrain_profile "
@@ -379,6 +387,11 @@ TOOL_ANNOTATIONS = {
     # TASK-4338: a new merged terrain from the project's terrains (the inputs are kept); then wait for it.
     "merge_terrains": ("Merge project terrains into one", False, False, False),
     "get_terrain_merge": ("Wait for a terrain merge", True, False, True),
+    # TASK-4898 (epic 4882 W3.2): extend a partial terrain to its catchment. The first call only estimates; start=true spends
+    # compute and fetches a larger terrain (the old one is kept); cancel stops it and removes only a fetch still in progress.
+    "extend_terrain_to_catchment": ("Extend the terrain to the catchment (estimate first)", False, False, False),
+    "get_terrain_extension": ("Wait for an extension of the terrain", True, False, True),
+    "cancel_terrain_extension": ("Cancel an extension of the terrain", False, True, True),
     "create_time_series": ("Create a time series", False, False, False),
     # TASK-4056: an agent corrects or removes its own series.
     "update_time_series": ("Correct a time series", False, False, True),

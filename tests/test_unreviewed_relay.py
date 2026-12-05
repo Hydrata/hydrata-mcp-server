@@ -293,3 +293,72 @@ class TestRunSettingsInvalidated:
         build = respx.post(BUILD_URL).mock(return_value=httpx.Response(202, json={"run_id": 502}))
         data = _tool_json(await _build(_server))
         assert build.call_count == 0 and "package is current" in data["note"]
+
+
+# TASK-4895 (epic 4882 W2.4): the build hold, relayed with short words for the agent.
+HOLD_409 = {
+    "error_code": "ENTERING_RIVER_NO_INFLOW",
+    "detail": "An entering river crosses the model boundary with no inflow there.",
+    "scenario_id": 5,
+    "project_id": 42,
+    "entering_rivers": [
+        {"id": 1, "name": "Msimbazi", "side": "west", "source": "hydrorivers", "crossing": [39.254, -6.821]},
+        {"id": 2, "name": "Ng'ombe", "side": "west", "source": "hydrorivers", "crossing": [39.254, -6.798]},
+    ],
+    "fixes": [
+        {"order": 1, "fix": "own_data"},
+        {"order": 2, "fix": "extend_terrain_to_catchment"},
+        {"order": 3, "fix": "propose_external_catchment"},
+    ],
+    "acknowledge": {
+        "kind": "model_part_of_catchment",
+        "subject_type": "scenario",
+        "subject_id": 5,
+        "person_only": True,
+    },
+}
+
+
+class TestBuildHoldRelay:
+    @respx.mock
+    async def test_a_held_build_is_relayed_with_the_body_and_short_words(self, _server):
+        respx.get(SCENARIO_URL).mock(return_value=httpx.Response(200, json=_scenario()))
+        _mock_boundary(True)
+        _mock_project()
+        build = respx.post(BUILD_URL).mock(return_value=httpx.Response(409, json=HOLD_409))
+        data = _tool_json(await _build(_server))  # a normal result, not isError
+        assert build.call_count == 1
+        assert data["outcome"] == "entering_river_no_inflow"
+        assert data["error_code"] == "ENTERING_RIVER_NO_INFLOW" and data["http_status"] == 409
+        assert data["entering_rivers"] == HOLD_409["entering_rivers"]  # verbatim
+        assert [f["fix"] for f in data["fixes"]] == [
+            "own_data",
+            "extend_terrain_to_catchment",
+            "propose_external_catchment",
+        ]
+        assert data["ui_url"] == "https://hydrata.example.com/catalogue/#/map/7?panel=scenarios&scenario=5"
+        say = data["say_to_user"]
+        assert "Msimbazi" in say and "Ng'ombe" in say and "model part of the catchment" in say
+        assert "Nothing was built" in say
+        assert "build_scenario in a loop" in data["next_step"] and "only a person can" in data["next_step"]
+
+    @respx.mock
+    async def test_the_hold_does_not_poll_and_offers_no_acknowledge_call(self, _server):
+        detail = respx.get(SCENARIO_URL).mock(return_value=httpx.Response(200, json=_scenario()))
+        _mock_boundary(True)
+        _mock_project()
+        respx.post(BUILD_URL).mock(return_value=httpx.Response(409, json=HOLD_409))
+        data = _tool_json(await _build(_server))
+        assert detail.call_count == 1  # the pre-check read only
+        assert "cut" not in json.dumps({k: data[k] for k in ("say_to_user", "next_step")}).lower().split()
+
+    @respx.mock
+    async def test_another_409_is_not_taken_for_a_hold(self, _server):
+        """NEGATIVE CONTROL: keyed on error_code."""
+        respx.get(SCENARIO_URL).mock(return_value=httpx.Response(200, json=_scenario()))
+        _mock_boundary(True)
+        _mock_project()
+        other = {"error_code": "COMPUTE_TARGET_UNAVAILABLE", "detail": "misconfigured"}
+        respx.post(BUILD_URL).mock(return_value=httpx.Response(409, json=other))
+        data = _tool_json(await _build(_server))
+        assert data.get("outcome") != "entering_river_no_inflow"

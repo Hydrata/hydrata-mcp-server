@@ -28,6 +28,7 @@ READ_ONLY = {
     "get_scenario",
     "get_terrain",
     "get_terrain_merge",
+    "get_terrain_extension",  # reads the job; starts nothing (TASK-4898)
     "get_delineation",
     "get_design_criteria",  # reads the Design criteria; only a person changes them
     "get_flow_estimates",  # reads the flow estimates; never chooses a formula or a coefficient (TASK-4716)
@@ -72,6 +73,7 @@ WRITES = {
     "presign_terrain_upload": False,
     "set_comparison_tolerance": False,
     "merge_terrains": False,  # a new merged terrain; the inputs are kept
+    "extend_terrain_to_catchment": False,  # estimate first; start=true fetches a larger terrain, the old one is kept (TASK-4898)
     "set_levels_datum": False,  # the person's levels datum; the next call overwrites it
     "set_observation_exclusion": False,
     "update_observation": False,
@@ -80,6 +82,7 @@ WRITES = {
     "write_input_layer": False,
     # these remove something for good (a run's work, an observation and its photos, a series)
     "cancel_run": True,
+    "cancel_terrain_extension": True,  # stops a job; a larger terrain still being fetched is removed (TASK-4898)
     "delete_observation": True,
     "delete_time_series": True,
 }
@@ -106,10 +109,10 @@ def test_tool_hints_the_three_groups_are_disjoint():
 
 async def test_tool_hints_the_table_names_every_one_of_the_51_tools(_server):
     tools = await _tools(_server)
-    assert len(tools) == 61
+    assert len(tools) == 64
     grouped = READ_ONLY | set(WRITES) | SPENDS_COMPUTE
     assert grouped == set(tools), {"unlisted": sorted(set(tools) - grouped), "stale": sorted(grouped - set(tools))}
-    assert len(READ_ONLY) + len(WRITES) + len(SPENDS_COMPUTE) == 61
+    assert len(READ_ONLY) + len(WRITES) + len(SPENDS_COMPUTE) == 64
 
 
 async def test_tool_hints_read_only_tools_say_read_only_and_not_destructive(_server):
