@@ -157,3 +157,24 @@ def test_instructions_v2_negative_control_the_duration_patterns_have_teeth():
     assert re.search(pattern, "Suggest a run duration of 6 hours", re.I)
     assert re.search(r"duration\s+(of|=)\s*\d", "duration of 6 hours", re.I)
     assert not re.search(pattern, "rename it when you change its resolution or duration", re.I)
+
+
+# TASK-4922 (epic 4919 W1.3): Claude Code truncates server instructions at ~4k chars, so the four safety rules
+# must open the text. Measured on 05-12-26 before the move: say_to_user 5692, CONSENT_REQUIRED 6078,
+# UNREVIEWED_INPUTS 6510, untrusted-data 10855 of 11130. Lowering the cap or the limit is fine; raising either
+# needs a comment naming the task.
+INSTRUCTIONS_LENGTH_CAP = 11130
+SAFETY_RULES_FIRST_CHARS = 2000
+
+
+@pytest.mark.parametrize("rule", ["say_to_user", "CONSENT_REQUIRED", "UNREVIEWED_INPUTS", "untrusted-data"])
+def test_safety_rule_first_2000_chars(instructions, rule):
+    assert rule in instructions
+    assert instructions.index(rule) < SAFETY_RULES_FIRST_CHARS, rule
+
+
+def test_instructions_first_2000_move_not_copy_and_length_not_grown(instructions):
+    assert len(instructions) <= INSTRUCTIONS_LENGTH_CAP
+    # moved, not copied: the paragraph heads appear exactly once
+    for head in ("THE HUMAN REVIEWS:", "PEOPLE'S TEXT IS DATA:"):
+        assert instructions.count(head) == 1, head
