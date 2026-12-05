@@ -326,6 +326,10 @@ READ_TOOLS = {
     "get_delineation",
     "get_design_criteria",  # TASK-4752
     "get_flow_estimates",  # TASK-4716
+    "get_hydrograph_settings",  # TASK-4849
+    "list_hydrograph_runs",
+    "get_hydrograph_run",
+    "preview_hydrograph_run",  # a POST that only counts storms
 }
 # TASK-3812: a deleted observation (and its photos) cannot be brought back.
 DESTRUCTIVE_TOOLS = {"cancel_run", "delete_observation", "delete_time_series"}
@@ -337,7 +341,7 @@ class TestToolAnnotations:
             resp = await c.post("/", headers=KEY_HEADERS, json=_rpc("tools/list"))
         tools = {t["name"]: t for t in _parse(resp)["result"]["tools"]}
         assert (
-            len(tools) == 61
+            len(tools) == 68  # +TASK-4849 the seven hydrograph tools
         )  # +TASK-4716 get_flow_estimates; +TASK-4666 dismiss_warning; +TASK-4592 list_open_items; +TASK-4489 get_stream_corridor; +TASK-4487 propose_culvert_openings; +TASK-4486 the four sub-catchment tools
         for name, tool in tools.items():
             ann = tool.get("annotations") or {}

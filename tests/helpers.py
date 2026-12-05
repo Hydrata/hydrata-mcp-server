@@ -567,6 +567,7 @@ SERVER_MODULES = (
     "open_items",
     "design_criteria",
     "flow_estimates",
+    "hydrographs",
     "inputs",
     "observations",
     "calibration",

@@ -63,6 +63,13 @@ Every tool the server exposes is listed below. The live list is what the server 
 | `get_sub_catchments` | Wait for and read sub-catchments: nodes, sub-catchments, reaches and their facts, notes, dragged boundaries, proposals waiting for a person, and each culvert with its area across the inlet, its flags and whether an opening is offered; outlines only on request |
 | `get_design_criteria` | Read the project's Design criteria (the minor and major storms, the time of concentration formula, runoff coefficients, rainfall table, minimum time of concentration, notes, levels datum) and its warnings; reads only, a person changes them on the map |
 | `get_flow_estimates` | Read a set's flow estimates: per sub-catchment and per node, the time of concentration by the Design criteria's formula and the Minor and Major Rational peak (m3/s) with its inputs |
+| `get_hydrograph_settings` | Read the hydrograph settings of a set of sub-catchments: every value with its unit, source (typed or default), accepted state and open proposals; reads only |
+| `propose_hydrograph_value` | Propose a hydrograph value with its (required) basis; stored as a proposal a person must accept in Hydrata. There is no tool that accepts, reverts or rejects |
+| `list_hydrograph_runs` | List the hydrograph runs (newest first): what each was, who asked (a person, or an agent on whose key), status, engine line, Draft, Mean or Median, out of date |
+| `get_hydrograph_run` | Read one hydrograph run: status, Draft and the values not accepted, the peaks of a single storm or an ensemble's critical duration per location and statistic, and the engine line |
+| `preview_hydrograph_run` | Preview a design-rainfall run: the storm count and formula (AEPs x durations x patterns) at no cost; nothing is stored. ARF is opt-in; no pre-burst or baseflow |
+| `request_hydrograph_run` | Ask for a design-rainfall run after a preview; no cost, and Project History credits it to the owner of the key. No flood scenarios use these hydrographs yet |
+| `set_hydrograph_statistic` | Switch an ensemble run between Mean and Median without running again |
 | `edit_sub_catchments` | Divide, merge, move a node, add a forced point or undo a dragged boundary on the draft, or take the culverts in after they changed; 'make this a link' is filed as a proposal a person accepts on the map |
 | `propose_sub_catchment_boundary` | Propose a new boundary between two sub-catchments; filed waiting until a person keeps it as drawn or makes the terrain agree |
 | `get_stream_corridor` | Read the streams of a terrain at a threshold you choose, and the corridor round them (a polygon to write as a mesh region), from the terrain's kept drainage analysis; starts nothing |

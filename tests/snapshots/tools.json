@@ -1548,6 +1548,78 @@
       "idempotentHint": true,
       "openWorldHint": false,
       "readOnlyHint": true,
+      "title": "Read one hydrograph run"
+    },
+    "description": "Read one hydrograph run: its status, who asked, the engine line, whether it is a Draft and the values not\naccepted (each with its value and method), and the results. A single storm gives each location's peak (m3/s) and its\ntime. An ensemble gives, per duration and location, the number of patterns, the Min, Max and the statistic (Mean or\nMedian), the design pattern behind it, and per location the critical duration (the one with the highest statistic),\nthe edge-critical locations, and the durations left out for want of ten patterns. The series stay in Hydrata's\nexports. Quote numbers with their location, duration and statistic. Read-only.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "description": "The project ID",
+          "type": "integer"
+        },
+        "run_id": {
+          "description": "The run's `id` (list_hydrograph_runs)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id",
+        "run_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_hydrograph_run",
+    "title": "Read one hydrograph run"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Read the hydrograph settings of sub-catchments"
+    },
+    "description": "Read the hydrograph settings of a set of sub-catchments: every value with its unit, its source (typed, or the\ndefault and where the default comes from), whether a person accepted it (values start Not accepted) and any open\nproposal. Methods (transform, loss method, flood wave speed), Snyder's Ct and Cp, each reach (Lag by default: length,\nspeed and the derived read-only lag; Muskingum-Cunge: slope, n, width, side slope, index flow) and each diversion.\n`unaccepted` lists the keys a person has not accepted; a run made from them is a Draft. To change a value, use\npropose_hydrograph_value; only a person accepts, in Hydrata. Read-only.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "description": "The project ID",
+          "type": "integer"
+        },
+        "sub_catchments_id": {
+          "description": "The set of sub-catchments: its `sub_catchments_id`",
+          "type": "integer"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Read this version number (default: the draft, else the latest confirmed)"
+        }
+      },
+      "required": [
+        "project_id",
+        "sub_catchments_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_hydrograph_settings",
+    "title": "Read the hydrograph settings of sub-catchments"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
       "title": "Compare a run with flood observations"
     },
     "description": "Compare a run with the project's flood observations: how well does it match them?\n\nReturns `headline` (the figures to tell the user, e.g. \"47 observations · 31\nwithin ±0.30 m (66%) · bias -0.12 m · RMSE 0.35 m · 1 excluded\"),\n`headline_numbers` (the same as numbers), `tolerance_m` (used) and\n`default_tolerance_m` (the project's saved one), `statistics`\n(the API's summary: n, within, within_pct, bias_m, rmse_m, weighted_rmse_m, mae_m, max_abs_m,\nexcluded, not_scored by reason, gauges), `gauges` (Gauge records: peak error,\ntiming error, NSE), `datum_checks` (warn the user only when `warning` is true:\nboth datums known and different; `not_recorded` = the terrain has no\nrecorded datum, stated in `note`, not a warning)\nand one row per observation: observed_m / modelled_m / residual_m (modelled -\nobserved, + = model high), within, scored / not_scored_reason, match\n(`outside_run_window` = not this flood), excluded + exclusion {reason, by, at}.\n`sampling` counts how the modelled values were read: `centroid` (the peak\nof the mesh triangle the observation sits in), `nearest_node_fallback` (an\nolder run without that peak: the nearest mesh node's value, tell the user)\nand `nearest_node` (just outside the mesh); each row's `sample.method` says\nwhich.\nThere is no pass or fail: report the figures. A run that is not historic has\nnone (`has_comparison` false) — do not retry it.",
@@ -1998,6 +2070,43 @@
       "idempotentHint": true,
       "openWorldHint": false,
       "readOnlyHint": true,
+      "title": "List a project's hydrograph runs"
+    },
+    "description": "List the hydrograph runs of a project (newest first): what each was (AEP, durations, patterns), who asked (a person,\nor an agent on whose key), its status, its engine line, whether it is a Draft (made from values not accepted), the\nMean or Median shown and whether it is out of date (the settings changed since). Times are UTC with their offset.\nRead one with get_hydrograph_run. Read-only.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "description": "The project ID",
+          "type": "integer"
+        },
+        "sub_catchments_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only the runs of this set of sub-catchments (default: every set of the project)"
+        }
+      },
+      "required": [
+        "project_id"
+      ],
+      "type": "object"
+    },
+    "name": "list_hydrograph_runs",
+    "title": "List a project's hydrograph runs"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
       "title": "List a project's input layers"
     },
     "description": "List every input layer row of a project, per kind, with whether it has features.\n\nFor each of boundary, friction, inflow, rainfall, building, mesh_region and culvert:\nthe rows (`row_id`, `title`, `gn_layer` — the dataset pk — and\n`dataset_alternate`, the `workspace:name` WFS typename), `authored_method`\n(the one-line account an agent gave of how it made the layer; null when\nnobody said) and `has_features`.\n`has_features` is the API's own answer for every kind. It is null only when\na row's record does not carry it: treat null as unknown, not as empty. A row\nwith no `gn_layer` has no layer yet (`has_features` false). Use the row ids with\ncreate_scenario; this is the listing primitive — no need to probe files.",
@@ -2337,6 +2446,62 @@
   {
     "annotations": {
       "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Preview a hydrograph run's storm count"
+    },
+    "description": "Preview a design-rainfall hydrograph run: how many storms it would run (AEPs x durations x patterns) and the\nstorms, at no cost: nothing is stored and nothing starts. Say the count and the formula to the person before\nrequest_hydrograph_run. Read-only.\nThe rain is the project's design rainfall: its rainfall (IDF) table, which only a person chooses in Design\ncriteria, spread by the ten ARR temporal patterns of the project's ARR Data Hub record in Australia (an ensemble:\nthe Mean or Median of the patterns), or by one pattern elsewhere. ARF (areal reduction) is opt-in: none unless you\npass `arf` with the person's say-so. Losses are initial and constant loss (IL/CL) in Australia, curve number\nelsewhere. There is no pre-burst and no baseflow.\nNo flood scenarios use these hydrographs yet, so the reply gives no count of 2D runs.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "aep_pcts": {
+          "description": "The AEPs as percentages, for example [1] for the 1 % AEP, or [10, 1]",
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "arf": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Opt-in areal reduction factors {duration_min: factor, above 0 and at most 1}. Leave out for none; pass only with the person's say-so and state the factors"
+        },
+        "durations_min": {
+          "description": "The storm durations in whole minutes, for example [60, 120]",
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "project_id": {
+          "description": "The project ID",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id",
+        "aep_pcts",
+        "durations_min"
+      ],
+      "type": "object"
+    },
+    "name": "preview_hydrograph_run",
+    "title": "Preview a hydrograph run's storm count"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": false,
       "readOnlyHint": false,
@@ -2493,6 +2658,86 @@
       "idempotentHint": false,
       "openWorldHint": false,
       "readOnlyHint": false,
+      "title": "Propose a hydrograph value (a person accepts it)"
+    },
+    "description": "Propose a value for the hydrograph settings of a set of sub-catchments, with its basis. A proposal changes nothing:\na person must accept it in Hydrata (the Hydrographs step), and you cannot accept, revert, reject or edit a value; no\ntool does. A newer proposal for the same key replaces your open one. Tell the person it is waiting and what it would\nchange (the reply gives the value before and the proposed one). Give a real basis: the person reads it when they\ndecide.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "description": "REQUIRED: why, in 1 to 300 characters: the measurement, the source or the reasoning a person can check",
+          "type": "string"
+        },
+        "key": {
+          "description": "What to change, as get_hydrograph_settings names it: `transform`, `loss_method`, `reach_speed_m_s`, `snyder`, `reach:R<node>` (a reach) or `diversion:D<node>` (a diversion)",
+          "type": "string"
+        },
+        "project_id": {
+          "description": "The project ID (Contributor rights or above, on an agent key)",
+          "type": "integer"
+        },
+        "sub_catchments_id": {
+          "description": "The set of sub-catchments: its `sub_catchments_id`",
+          "type": "integer"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            }
+          ],
+          "description": "The value: a method name for `transform` and `loss_method`, a number for `reach_speed_m_s` (m/s), and an object of the fields to set for the others, for example {\"speed\": 2.0} or {\"method\": \"muskingum_cunge\", \"width\": 8}. A reach's lag_min is worked out from its length and speed: propose those."
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The version to propose against (default: the draft, else the latest confirmed)"
+        }
+      },
+      "required": [
+        "project_id",
+        "sub_catchments_id",
+        "key",
+        "value",
+        "basis"
+      ],
+      "type": "object"
+    },
+    "name": "propose_hydrograph_value",
+    "title": "Propose a hydrograph value (a person accepts it)"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
       "title": "Propose a new boundary between two sub-catchments"
     },
     "description": "Propose a new boundary between two sub-catchments (a dragged boundary). It is filed WAITING: the draft shows it, and\nonly a person decides it on the map (Keep as drawn, or Make the terrain agree, where the two sub-catchments take the\nground the terrain gives them with a drainage barrier on the line; the terrain itself does not change), or undoes it.\nThe sub-catchments cannot be confirmed while it waits. Read the two outlines first (get_sub_catchments with\noutlines_of) and the ground (terrain_profile), and use it only when you can say why water goes this way and the\nterrain does not show it. Tell the user it is waiting and give them the link (`ui_url`).",
@@ -2594,6 +2839,92 @@
     },
     "name": "read_input_layer",
     "title": "Read the features of a project input layer"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Ask for a hydrograph run (no cost; credited in Project History)"
+    },
+    "description": "Ask for a hydrograph run of a set of sub-catchments on the design rainfall. It previews first and returns the run\ncount and formula (at no cost), then asks. An agent may ask for runs (no ceiling), so say the count to the person\nfirst. The run is credited in Project History to the owner of the key (the agent's key name is shown beside it), and\nit is a Draft while it uses values a person has not accepted. The same inputs as a live run return that run and\nask nothing new. Poll with get_hydrograph_run.\nThe rain is the project's design rainfall: its rainfall (IDF) table, which only a person chooses in Design\ncriteria, spread by the ten ARR temporal patterns of the project's ARR Data Hub record in Australia (an ensemble:\nthe Mean or Median of the patterns), or by one pattern elsewhere. ARF (areal reduction) is opt-in: none unless you\npass `arf` with the person's say-so. Losses are initial and constant loss (IL/CL) in Australia, curve number\nelsewhere. There is no pre-burst and no baseflow.\nNo flood scenarios use these hydrographs yet, so the reply gives no count of 2D runs.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "aep_pct": {
+          "description": "The AEP as a percentage, for example 1 for the 1 % AEP. One AEP per run: ask for each by itself",
+          "type": "number"
+        },
+        "arf": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Opt-in areal reduction factors {duration_min: factor}. Leave out for none; pass only with the person's say-so"
+        },
+        "durations_min": {
+          "description": "The storm durations in whole minutes, for example [60, 120]",
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "project_id": {
+          "description": "The project ID (Contributor rights or above)",
+          "type": "integer"
+        },
+        "statistic": {
+          "anyOf": [
+            {
+              "enum": [
+                "mean",
+                "median"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The ensemble statistic to show (default Mean; Median can be switched later)"
+        },
+        "sub_catchments_id": {
+          "description": "The set of sub-catchments to run: its `sub_catchments_id`",
+          "type": "integer"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The version to run (default: the draft, else the latest confirmed)"
+        }
+      },
+      "required": [
+        "project_id",
+        "sub_catchments_id",
+        "aep_pct",
+        "durations_min"
+      ],
+      "type": "object"
+    },
+    "name": "request_hydrograph_run",
+    "title": "Ask for a hydrograph run (no cost; credited in Project History)"
   },
   {
     "annotations": {
@@ -2720,6 +3051,45 @@
     },
     "name": "set_comparison_tolerance",
     "title": "Save a project's default comparison tolerance"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Switch a run between Mean and Median"
+    },
+    "description": "Switch an ensemble run between the Mean and the Median of its patterns. It runs nothing and costs nothing: the\nsame storms are summarised again, and Project History records who switched it. A single storm has no statistic\n(refused); fewer than ten patterns give none either. Say which you chose and why, and read the new critical values\nin the reply. Read the run again with get_hydrograph_run.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "description": "The project ID (Contributor rights or above)",
+          "type": "integer"
+        },
+        "run_id": {
+          "description": "The ensemble run's `id`",
+          "type": "integer"
+        },
+        "statistic": {
+          "description": "Which statistic of the patterns to show: Mean (the default) or Median",
+          "enum": [
+            "mean",
+            "median"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "run_id",
+        "statistic"
+      ],
+      "type": "object"
+    },
+    "name": "set_hydrograph_statistic",
+    "title": "Switch a run between Mean and Median"
   },
   {
     "annotations": {
