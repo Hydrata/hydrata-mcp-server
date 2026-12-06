@@ -783,7 +783,9 @@ async def test_L1_grammar_agrees_for_one_and_for_many_everywhere(_server):
         assert many_text in (await _list(_server, dict(base, **{key: 2})))["say_to_user"], key
     say = (await _list(_server, dict(base, inflow_river_count=3, **{k: 2 for k in single})))["say_to_user"]
     assert "3 mapped rivers enter the terrain box" in say and "and flow to the area you drew" in say
-    packed = (await _list(_server, dict(base, **{k: 1 for k in single})))["say_to_user"]
+    from hydrata_mcp.terrain import _catchment_parts
+
+    packed = "".join(_catchment_parts(dict(base, **{k: 1 for k in single}), False, 1))  # the shortened level
     assert (
         "Entering the terrain box and not counted: 1 small stream, 1 river that does not flow to the area you drew and "
         "1 river that could not be followed to the area you drew"
@@ -839,11 +841,13 @@ async def test_L5_an_unlocated_crossing_is_counted_and_said(_server):
 
 
 @respx.mock
-async def test_M6_the_words_tell_the_agent_to_pass_the_first_box_as_interest_when_it_fetches_the_offer(_server):
-    say = (await _list(_server, FINDING))["say_to_user"]
-    assert "pass the box you were first asked about as `interest`" in say
-    again = (await _list(_server, _with_interest(suggested_box=OFFER)))["say_to_user"]
-    assert "pass the same `interest` again" in again
+async def test_M6_the_interest_instruction_is_in_next_step_not_in_the_words(_server):
+    """TASK-4908 (Q4): the instruction to pass `interest` is the agent's, so it is in next_step; say_to_user has none."""
+    first = await _list(_server, FINDING)
+    assert "interest" not in first["say_to_user"] and "`" not in first["say_to_user"]
+    assert "`interest`" in first["next_step"]
+    again = await _list(_server, _with_interest(suggested_box=OFFER))
+    assert "interest" not in again["say_to_user"] and "`" not in again["say_to_user"]
 
 
 @respx.mock
@@ -1461,3 +1465,63 @@ async def test_propose_external_catchment_any_other_5xx_is_still_an_error(_serve
     result = await _call_as_caller(_server, "propose_external_catchment", args)
     assert "server error (500)" in str(result)
     assert "CATCHMENT_CHECK_UNAVAILABLE" not in str(result)
+
+
+# ---------------------------------------------------------------------------
+# TASK-4908: say_to_user holds only the person's words; every instruction to the agent lives in next_step
+# ---------------------------------------------------------------------------
+
+REALISTIC = dict(
+    FINDING,
+    flagged_inflows=[{"id": 5, "name": "Rufiji", "lon": 39.254, "lat": -6.81, "upstream_area_km2": 59000.0}],
+    fixes=[
+        {"order": 1, "fix": "own_terrain"},
+        {"order": 2, "fix": "extend_terrain_to_catchment", "available": True},
+        {"order": 3, "fix": "propose_external_catchment", "available": True},
+    ],
+)
+
+
+async def _assert_words_only(_server, say, step):
+    import re
+
+    names = {t.name for t in await _server.mcp.list_tools()}
+    assert say and "`" not in say
+    assert not re.search(r"\b(pass|call) ", say.lower())
+    assert not [n for n in names if n in say]
+    assert step and "interest" in step and "propose_external_catchment" in step
+
+
+@pytest.mark.parametrize("interest", [None, [39.26, -6.82, 39.28, -6.8]])
+@respx.mock
+async def test_list_say_to_user_carries_no_agent_instruction(_server, interest):
+    extra = {"interest": interest} if interest else {}
+    finding = dict(REALISTIC, interest=interest)
+    data = await _list(_server, finding, **extra)
+    await _assert_words_only(_server, data["say_to_user"], data.get("next_step"))
+
+
+@pytest.mark.parametrize("interest", [None, [39.26, -6.82, 39.28, -6.8]])
+@respx.mock
+async def test_create_say_to_user_carries_no_agent_instruction(_server, interest):
+    respx.post(CREATE).mock(
+        return_value=httpx.Response(202, json=dict(_terrain("creating"), catchment_finding=PENDING))
+    )
+    respx.get(FINDING_URL).mock(return_value=httpx.Response(200, json=dict(REALISTIC, interest=interest)))
+    # the levels datum is declared, so the (older, separate) levels-datum sentence is not in play
+    ready = dict(_terrain("ready"), levels_datum={"datum": "EGM2008", "label": "EGM2008", "declared_by": "dave"})
+    respx.get(f"{BASE}/projects/1114/terrain/55/").mock(return_value=httpx.Response(200, json=ready))
+    respx.get(SOURCES).mock(return_value=httpx.Response(200, json={"bbox": MSIMBAZI, "sources": [COP]}))
+    _project()
+    args = {
+        "project_id": 1114,
+        "bbox": MSIMBAZI,
+        "source": "copernicus_glo30",
+        "levels_datum": "EGM2008",
+        "poll_interval_seconds": 0,
+        "timeout_seconds": 5,
+    }
+    if interest:
+        args["interest"] = interest
+    data = _tool_json(await _call_as_caller(_server, "create_terrain_from_source", args))
+    await _assert_words_only(_server, data["say_to_user"], data.get("next_step"))

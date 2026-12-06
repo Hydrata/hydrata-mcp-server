@@ -818,25 +818,25 @@ def _offer_words(finding: dict, fetched: bool, level: int = 0) -> str:
             f" The suggested box ({sb}) is over the terrain limit{_limit_numbers(limits)}. Do you have terrain for the "
             f"upstream area? If not, I can propose {_EXTERNAL}."
         )
-    drew = _drew_words(finding)
+    drew = ""
     if finding.get("flagged_inflows") and level < 2:
         # plain words: the offer is for the ground the box can hold; the flagged inflow(s) still need an inflow at the crossing
         n_flag = len(finding["flagged_inflows"]) if isinstance(finding["flagged_inflows"], list) else 1
         drew = (
             f"The suggested box does not hold the {_pl(n_flag, 'river', 'rivers')} flagged above: "
-            f"{_pl(n_flag, 'it still needs', 'they still need')} an inflow at the crossing. {drew}"
+            f"{_pl(n_flag, 'it still needs', 'they still need')} an inflow at the crossing."
         )
     reason = _offer_reason(finding) if level < 2 else ""
     if reason:
-        drew = f"{reason} {drew}"
+        drew = f"{reason} {drew}".strip()
     if fetched:
         return (
             f" The fetch for the box you gave has started. Do you have terrain for the upstream area? If not, the suggested "
             f"box is {sb}. {drew}"
-        )
+        ).rstrip()
     if level == 2:
-        return f" Do you have upstream terrain? If not, I can fetch the suggested box: {sb}. {drew}"
-    return f" Do you have terrain for the upstream area? If not, I can fetch the suggested box instead: {sb}. {drew}"
+        return f" Do you have upstream terrain? If not, I can fetch the suggested box: {sb}. {drew}".rstrip()
+    return f" Do you have terrain for the upstream area? If not, I can fetch the suggested box instead: {sb}. {drew}".rstrip()
 
 
 def _offer_reason(finding: dict) -> str:
@@ -851,16 +851,6 @@ def _offer_reason(finding: dict) -> str:
             f"crossings ({_pl(n, 'it flows', 'they flow')} to the area you drew)."
         )
     return "The suggested box holds the ground upstream of the crossings that flow to the area you drew."
-
-
-def _drew_words(finding: dict) -> str:
-    """What to send when the suggested box is fetched: the box first asked about, as `interest`."""
-    if finding.get("interest"):
-        return "When you fetch it, pass the same `interest` again (the area you drew)."
-    return (
-        "When you fetch it, pass the box you were first asked about as `interest` (and the suggested box as `bbox`), so "
-        "the check is judged for the area the user drew."
-    )
 
 
 def _name_of(river: dict) -> str | None:
