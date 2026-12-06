@@ -2634,11 +2634,15 @@ async def propose_external_catchment(
         payload["lon"] = lon
         payload["lat"] = lat
     body, status = await client.post(
-        EXTERNAL_CATCHMENTS_PATH.format(project_id=project_id), json=payload, raise_for_status=False
+        EXTERNAL_CATCHMENTS_PATH.format(project_id=project_id),
+        json=payload,
+        raise_for_status=False,
+        relay_statuses=(503,),  # CATCHMENT_CHECK_UNAVAILABLE is handed back with its body (below)
     )
-    if status >= 500:
-        raise ToolError(f"Hydrata API returned {status} for POST external-catchments: {str(body)[:300]}")
     reply = body if isinstance(body, dict) else {"response": body}
+    # a 503 CATCHMENT_CHECK_UNAVAILABLE is the documented refusal (handled below), not a server failure
+    if status >= 500 and not (status == 503 and reply.get("error_code") == "CATCHMENT_CHECK_UNAVAILABLE"):
+        raise ToolError(f"Hydrata API returned {status} for POST external-catchments: {str(body)[:300]}")
     if status < 400:
         river = reply.get("river") if isinstance(reply.get("river"), dict) else {}
         name = river.get("name") or "the river"

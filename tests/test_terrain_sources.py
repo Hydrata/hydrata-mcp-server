@@ -1436,3 +1436,28 @@ async def test_propose_external_catchment_a_repeat_is_refused_in_words_with_a_ne
     data = _tool_json(await _call_as_caller(_server, "propose_external_catchment", args))
     assert data["outcome"] == "refused" and data["error_code"] == "ALREADY_PROPOSED"
     assert data["next_step"].startswith("Do not propose it again")
+
+
+@respx.mock
+async def test_propose_external_catchment_a_503_check_unavailable_is_a_refusal_in_words_not_an_error(_server):
+    respx.post(EXTERNAL).mock(
+        return_value=httpx.Response(
+            503, json={"error_code": "CATCHMENT_CHECK_UNAVAILABLE", "detail": "The catchment check could not be read."}
+        )
+    )
+    _project()
+    args = {"project_id": 1114, "reach_id": 5, "note": "check down"}
+    data = _tool_json(await _call_as_caller(_server, "propose_external_catchment", args))
+    assert data["outcome"] == "refused" and data["error_code"] == "CATCHMENT_CHECK_UNAVAILABLE"
+    assert data["http_status"] == 503
+    assert data["next_step"].startswith("Tell the person the check could not be read")
+
+
+@respx.mock
+async def test_propose_external_catchment_any_other_5xx_is_still_an_error(_server):
+    respx.post(EXTERNAL).mock(return_value=httpx.Response(500, json={"detail": "boom"}))
+    _project()
+    args = {"project_id": 1114, "reach_id": 5, "note": "boom"}
+    result = await _call_as_caller(_server, "propose_external_catchment", args)
+    assert "server error (500)" in str(result)
+    assert "CATCHMENT_CHECK_UNAVAILABLE" not in str(result)
