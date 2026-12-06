@@ -2183,3 +2183,25 @@ async def test_get_delineation_subcatchment_name_form_reads_chainage_names_on_th
         respx.get(ONE).mock(return_value=httpx.Response(200, json=doc))
         data = await _read(_server, timeout_seconds=0, poll_interval_seconds=0)
         assert data["line"]["chainage_names"] is on
+
+
+@respx.mock
+async def test_a_partial_catchment_warning_sends_the_agent_to_data_first_and_never_to_acknowledge(_server):
+    """TASK-4908 / TASK-4876: the warning's instructions are in next_step, in the operator's order."""
+    _mock_project()
+    warning = {
+        "code": "catchment_partial",
+        "sentence": "The catchment runs off the terrain.",
+        "at_m": None,
+        "catchments": [0],
+    }
+    doc = _doc()
+    doc["warnings"] = [warning]
+    respx.get(ONE).mock(return_value=httpx.Response(200, json=doc))
+    data = await _read(_server, timeout_seconds=0)
+    step = data["next_step"]
+    assert (
+        step.index("own terrain") < step.index("extend_terrain_to_catchment") < step.index("propose_external_catchment")
+    )
+    assert "acknowledge" not in step.lower() and "only a person" in step
+    assert "extend_terrain_to_catchment" not in data["say_to_user"]

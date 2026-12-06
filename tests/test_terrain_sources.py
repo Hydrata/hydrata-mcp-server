@@ -426,9 +426,9 @@ async def test_list_over_the_limits_names_the_external_catchment_option_last(_se
         },
     )
     say = (await _list(_server, over))["say_to_user"]
-    assert "over the terrain limit" in say and "terrain of the upstream area" in say
+    assert "over the terrain limit" in say and "terrain for the upstream area" in say
     assert "90,000 km²" in say and "40,000 km²" in say and "smaller box" not in say
-    assert say.index("terrain of the upstream area") < say.index("external catchment from HydroSHEDS")
+    assert say.index("terrain for the upstream area") < say.index("external catchment from HydroSHEDS")
 
 
 @respx.mock
@@ -1382,3 +1382,57 @@ def test_4892_an_offer_beside_a_flagged_inflow_says_plainly_the_inflow_is_still_
     )
     say = _words(f)
     assert "does not hold the river flagged above: it still needs an inflow at the crossing" in say
+
+
+# --- TASK-4908 (epic 4882 W4.2): instructions are in next_step; an external catchment is proposed, never accepted ---
+EXTERNAL = f"{BASE}/projects/1114/external-catchments/"
+
+
+@respx.mock
+async def test_list_next_step_orders_own_terrain_then_suggested_box_then_external_and_never_acknowledges(_server):
+    finding = dict(FINDING, flagged_inflows=[{"id": 5, "lon": 39.254, "lat": -6.81, "upstream_area_km2": 59000.0}])
+    data = await _list(_server, finding)
+    step = data["next_step"]
+    assert step.index("own terrain") < step.index("suggested box") < step.index("propose_external_catchment")
+    assert "Tell the person which source you would use" in step
+    assert "Tell the person which source" not in data["say_to_user"]
+    assert "acknowledg" not in data["say_to_user"].lower()
+
+
+@respx.mock
+async def test_propose_external_catchment_files_a_proposal_and_leaves_accepting_to_a_person(_server):
+    route = respx.post(EXTERNAL).mock(
+        return_value=httpx.Response(
+            201,
+            json={
+                "id": 8,
+                "status": "proposed",
+                "area_km2": 59000.0,
+                "river": {"name": "Ruvu"},
+                "source": {"name": "HydroSHEDS", "version": "v1", "grade": "screening"},
+            },
+        )
+    )
+    _project()
+    args = {"project_id": 1114, "reach_id": 5, "note": "too large to extend to"}
+    data = _tool_json(await _call_as_caller(_server, "propose_external_catchment", args))
+    assert data["outcome"] == "proposed"
+    assert "Do not build yet" in data["next_step"] and "ui_url" in data["next_step"]
+    assert "59,000 km²" in data["say_to_user"] and "until you accept it" in data["say_to_user"]
+    assert "Give the person" not in data["say_to_user"]
+    sent = json.loads(route.calls.last.request.content)
+    assert sent == {"reach_id": 5, "note": "too large to extend to"}
+
+
+@respx.mock
+async def test_propose_external_catchment_a_repeat_is_refused_in_words_with_a_next_step(_server):
+    respx.post(EXTERNAL).mock(
+        return_value=httpx.Response(
+            409, json={"error_code": "ALREADY_PROPOSED", "detail": "Already proposed for this river."}
+        )
+    )
+    _project()
+    args = {"project_id": 1114, "reach_id": 5, "note": "again"}
+    data = _tool_json(await _call_as_caller(_server, "propose_external_catchment", args))
+    assert data["outcome"] == "refused" and data["error_code"] == "ALREADY_PROPOSED"
+    assert data["next_step"].startswith("Do not propose it again")

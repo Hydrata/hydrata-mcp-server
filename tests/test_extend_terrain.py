@@ -572,7 +572,7 @@ async def test_extend_terrain_the_server_instructions_say_extend_before_a_partia
         "BEFORE you use that catchment as the model boundary",
         "start=true only after they say yes",
         "get_terrain_extension",
-        "ask the person to start it in the map, or offer an external catchment",
+        "ask the person to start it in the map, or call propose_external_catchment",
         "tell the person which ground is left out",
     ):
         assert token in text, token

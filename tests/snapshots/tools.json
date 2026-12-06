@@ -2659,6 +2659,77 @@
       "idempotentHint": false,
       "openWorldHint": false,
       "readOnlyHint": false,
+      "title": "Propose an external catchment for a river too large to extend to"
+    },
+    "description": "Propose an external catchment: the HydroSHEDS catchment upstream of the terrain, for a river too large to extend to.\n\nOffer it after the person's own terrain and an extension have been ruled out (see the catchment finding's `fixes`).\nThe server copies the river and its crossing from the catchment finding for the terrain's box: no number you type is\nstored. It changes nothing until a PERSON accepts it on the map; applying its flow (their own series or a constant flow)\nis a person's act too, and no tool accepts, applies or acknowledges anything. Give the person `ui_url`.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "lat": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only to choose between two crossings of one river: the crossing's latitude"
+        },
+        "lon": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only to choose between two crossings of one river: the crossing's longitude"
+        },
+        "note": {
+          "description": "Why, in one or two sentences the person will read when they decide (1 to 500 characters)",
+          "type": "string"
+        },
+        "project_id": {
+          "description": "The project ID (Editor rights)",
+          "type": "integer"
+        },
+        "reach_id": {
+          "description": "`id` of a river in the catchment finding's `entering_rivers` (list_terrain_sources, or a flagged inflow)",
+          "type": "integer"
+        },
+        "terrain_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The terrain whose edge the river enters (default: the project's only line's terrain, else the newest ready)"
+        }
+      },
+      "required": [
+        "project_id",
+        "reach_id",
+        "note"
+      ],
+      "type": "object"
+    },
+    "name": "propose_external_catchment",
+    "title": "Propose an external catchment for a river too large to extend to"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
       "title": "Propose a new boundary between two sub-catchments"
     },
     "description": "Propose a new boundary between two sub-catchments (a dragged boundary). It is filed WAITING: the draft shows it, and\nonly a person decides it on the map (Keep as drawn, or Make the terrain agree, where the two sub-catchments take the\nground the terrain gives them with a drainage barrier on the line; the terrain itself does not change), or undoes it.\nThe sub-catchments cannot be confirmed while it waits. Read the two outlines first (get_sub_catchments with\noutlines_of) and the ground (terrain_profile), and use it only when you can say why water goes this way and the\nterrain does not show it. Tell the user it is waiting and give them the link (`ui_url`).",

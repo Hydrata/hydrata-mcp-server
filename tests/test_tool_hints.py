@@ -73,6 +73,7 @@ WRITES = {
     "presign_terrain_upload": False,
     "set_comparison_tolerance": False,
     "merge_terrains": False,  # a new merged terrain; the inputs are kept
+    "propose_external_catchment": False,  # a proposal a person accepts; changes nothing by itself (TASK-4908)
     "extend_terrain_to_catchment": False,  # estimate first; start=true fetches a larger terrain, the old one is kept (TASK-4898)
     "set_levels_datum": False,  # the person's levels datum; the next call overwrites it
     "set_observation_exclusion": False,
@@ -109,10 +110,10 @@ def test_tool_hints_the_three_groups_are_disjoint():
 
 async def test_tool_hints_the_table_names_every_one_of_the_51_tools(_server):
     tools = await _tools(_server)
-    assert len(tools) == 64
+    assert len(tools) == 65
     grouped = READ_ONLY | set(WRITES) | SPENDS_COMPUTE
     assert grouped == set(tools), {"unlisted": sorted(set(tools) - grouped), "stale": sorted(grouped - set(tools))}
-    assert len(READ_ONLY) + len(WRITES) + len(SPENDS_COMPUTE) == 64
+    assert len(READ_ONLY) + len(WRITES) + len(SPENDS_COMPUTE) == 65
 
 
 async def test_tool_hints_read_only_tools_say_read_only_and_not_destructive(_server):

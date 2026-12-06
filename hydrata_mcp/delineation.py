@@ -921,6 +921,24 @@ async def _change(
 # ---------------------------------------------------------------------------
 # Tool 2: get_delineation
 # ---------------------------------------------------------------------------
+PARTIAL_CODES = ("catchment_partial", "catchment_cut_by_terrain_edge")
+
+
+def _partial_catchment_step(result: dict, project_id, delineation_id) -> str:
+    """TASK-4908 / TASK-4876: what the agent does when a line's catchment is partial, in the operator's order. Never an
+    acknowledgement: no tool records 'model part of the catchment' (a person does, with a reason, in the Scenario panel)."""
+    warnings = result.get("warnings") if isinstance(result.get("warnings"), list) else []
+    if not any(isinstance(w, dict) and w.get("code") in PARTIAL_CODES for w in warnings):
+        return ""
+    return (
+        "The terrain does not hold the whole catchment. Tell the person which ground is left out. Ask for their own terrain "
+        "that covers it first; if they have none, call "
+        f"extend_terrain_to_catchment(project_id={project_id}, delineation_id={delineation_id}) for the estimate and start it "
+        "only after they say yes; for a river too large to extend to, call propose_external_catchment. Do not use the partial "
+        "catchment as the model boundary, and do not tell the person the rest can be left out: only a person does that."
+    )
+
+
 @_tool("get_delineation")
 async def get_delineation(
     project_id: Annotated[int, "The project ID"],
@@ -1043,6 +1061,9 @@ async def get_delineation(
         if cap_spent and timed_out:
             result["token_refresh_pending"] = True
             result["next_step"] = TOKEN_REFRESH_NEXT_STEP.format(tool="get_delineation")
+    partial = _partial_catchment_step(result, project_id, delineation_id)
+    if partial and not result.get("next_step"):
+        result["next_step"] = partial
     summary = {
         "delineation_id": delineation_id,
         "phase": phase,

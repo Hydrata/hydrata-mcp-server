@@ -231,8 +231,9 @@ mcp = FastMCP(
         "extend_terrain_to_catchment (the estimate first: nothing is fetched), tell the person the area, the time range, "
         "the datum rule and what is carried over, and call it again with start=true only after they say yes; then follow it "
         "with get_terrain_extension and relay the datum outcome and what was carried or not carried. If it is refused, or "
-        "over what an agent may start, do not work round it: ask the person to start it in the map, or offer an external "
-        "catchment (the HydroSHEDS catchment upstream, with a hydrograph applied where its water enters). If the terrain "
+        "over what an agent may start, do not work round it: ask the person to start it in the map, or call propose_external_catchment "
+        "(the HydroSHEDS catchment upstream; a person accepts it and applies a hydrograph where its water enters). Never "
+        "acknowledge or leave out the rest of a catchment yourself: only a person does, with a reason. If the terrain "
         "stays partial, tell the person which ground is left out; never present a partial catchment as the whole. "
         "Never relay the datum Hydrata inferred as fact. When get_terrain or get_project reports a "
         "levels datum mismatch, relay it. "
@@ -391,6 +392,13 @@ TOOL_ANNOTATIONS = {
     # compute and fetches a larger terrain (the old one is kept); cancel stops it and removes only a fetch still in progress.
     "extend_terrain_to_catchment": ("Extend the terrain to the catchment (estimate first)", False, False, False),
     "get_terrain_extension": ("Wait for an extension of the terrain", True, False, True),
+    # TASK-4908: a proposal only; a person accepts it and applies its flow
+    "propose_external_catchment": (
+        "Propose an external catchment for a river too large to extend to",
+        False,
+        False,
+        False,
+    ),
     "cancel_terrain_extension": ("Cancel an extension of the terrain", False, True, True),
     "create_time_series": ("Create a time series", False, False, False),
     # TASK-4056: an agent corrects or removes its own series.

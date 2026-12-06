@@ -805,7 +805,7 @@ def _offer_words(finding: dict, fetched: bool, level: int = 0) -> str:
         fixes = finding.get("fixes") or []
         external = any(f.get("fix") == "propose_external_catchment" and f.get("available") for f in fixes)
         if finding.get("flagged_inflows") or external:
-            return f" Ask the user for the terrain of the upstream area, or {_EXTERNAL}."
+            return f" Do you have terrain for the upstream area? If not, I can propose {_EXTERNAL}."
         return ""
     area_sb = _num(finding.get("suggested_box_area_km2"))
     limits = finding.get("suggested_box_limits") or {}
@@ -815,8 +815,8 @@ def _offer_words(finding: dict, fetched: bool, level: int = 0) -> str:
         sb += f", about {area_sb:,.0f} km²"
     if limits.get("state") not in (None, "ok"):
         return (
-            f" The suggested box ({sb}) is over the terrain limit{_limit_numbers(limits)}. Ask the user for the "
-            f"terrain of the upstream area, or {_EXTERNAL}."
+            f" The suggested box ({sb}) is over the terrain limit{_limit_numbers(limits)}. Do you have terrain for the "
+            f"upstream area? If not, I can propose {_EXTERNAL}."
         )
     drew = _drew_words(finding)
     if finding.get("flagged_inflows") and level < 2:
@@ -1312,6 +1312,33 @@ async def _fetch_finding(project_id: int, box: list[float], interest: list[float
     return data
 
 
+def _finding_next_step(finding, project_id: int) -> str:
+    """What the agent does next after a catchment finding, in the operator's order (TASK-4908, Decision 834 deprecated): the
+    person's own data first, then more terrain, then an external catchment past the limits. Never an acknowledgement: no tool
+    records 'model part of the catchment'. Empty when the finding asks for nothing (no river enters, or it is unavailable)."""
+    if not isinstance(finding, dict) or finding.get("status") != "ok":
+        return ""
+    if not (_num(finding.get("inflow_river_count"), 0) or finding.get("flagged_inflows")):
+        return ""
+    fixes = {f.get("fix"): f for f in (finding.get("fixes") or []) if isinstance(f, dict)}
+    steps = ["Ask the person for their own terrain that covers the catchment first."]
+    if finding.get("suggested_box") and (fixes.get("extend_terrain_to_catchment") or {}).get("available", True):
+        steps.append(
+            "If they have none, fetch the suggested box (pass it as `bbox` and the box you were first asked about as "
+            "`interest`) only after they say yes."
+        )
+    if finding.get("flagged_inflows") or (fixes.get("propose_external_catchment") or {}).get("available"):
+        steps.append(
+            "A river too large to extend to needs an external catchment: once the terrain is ready, call "
+            f"propose_external_catchment(project_id={project_id}, reach_id=<id from entering_rivers>, note=<why>); only a "
+            "person accepts it and applies its flow."
+        )
+    steps.append(
+        "Do not tell the person the model can leave the rest of the catchment out: no tool can record that, a person does, with a reason."
+    )
+    return " ".join(steps)
+
+
 def _is_pending(finding) -> bool:
     return isinstance(finding, dict) and finding.get("status") == "pending"
 
@@ -1395,7 +1422,10 @@ async def list_terrain_sources(
         say = (
             f"Hydrata can fetch terrain for that area. Finest available: {_source_line(best)}. "
             + (f"Others: {'; '.join(_source_line(r) for r in rows if r is not best)}. " if len(rows) > 1 else "")
-            + "Tell the user which source you would use and why, then call create_terrain_from_source."
+            + "I would use the finest one unless you prefer another."
+        )
+        result["next_step"] = (
+            "Tell the person which source you would use and why, then call create_terrain_from_source."
         )
     catchment = _catchment_words(finding)
     if catchment:
@@ -1413,6 +1443,9 @@ async def list_terrain_sources(
             k: finding.get(k)
             for k in ("status", "reason", "inflow_area_km2", "box_share_of_total_pct", "entering_river_count")
         }
+    step = _finding_next_step(finding, project_id)
+    if step:
+        result["next_step"] = f"{result['next_step']} {step}" if result.get("next_step") else step
     await _hand_back(result, project_id, summary, say, panel="inputs")
     return json.dumps(result, indent=2)
 
@@ -1555,6 +1588,9 @@ async def create_terrain_from_source(
             say = f"{catchment} {say}"
     polled["summary"] = summary
     polled["say_to_user"] = say
+    step = _finding_next_step(finding, project_id)
+    if step and not polled.get("next_step"):
+        polled["next_step"] = step
     return json.dumps(_elide_presigned(polled), indent=2)
 
 
@@ -2556,4 +2592,94 @@ async def cancel_terrain_extension(
     if reply.get("error_code") == "AGENT_KEY_SCOPE":
         say = f"{_with_ask(detail, 'Ask the person to cancel it in the browser.')} Nothing changed."
     await _hand_back(result, project_id, {"http_status": status}, _clamp(say), panel="inputs")
+    return json.dumps(result, indent=2)
+
+
+# ---------------------------------------------------------------------------
+# TASK-4908 (epic 4882 W4.2): propose an external catchment for a river too large to extend the terrain to.
+# A proposal changes nothing until a PERSON accepts it on the map; applying its flow is a person's act too. No tool does either.
+# ---------------------------------------------------------------------------
+EXTERNAL_CATCHMENTS_PATH = "/projects/{project_id}/external-catchments/"
+PROPOSED_STEP = (
+    "Give the person ui_url. Do not build yet: once they accept it, its inflow still needs a flow, and only a person applies "
+    "it (their own series or a constant flow)."
+)
+
+
+@_tool("propose_external_catchment")
+async def propose_external_catchment(
+    project_id: Annotated[int, "The project ID (Editor rights)"],
+    reach_id: Annotated[
+        int, "`id` of a river in the catchment finding's `entering_rivers` (list_terrain_sources, or a flagged inflow)"
+    ],
+    note: Annotated[str, "Why, in one or two sentences the person will read when they decide (1 to 500 characters)"],
+    terrain_id: Annotated[
+        int | None,
+        "The terrain whose edge the river enters (default: the project's only line's terrain, else the newest ready)",
+    ] = None,
+    lon: Annotated[float | None, "Only to choose between two crossings of one river: the crossing's longitude"] = None,
+    lat: Annotated[float | None, "Only to choose between two crossings of one river: the crossing's latitude"] = None,
+) -> str:
+    """Propose an external catchment: the HydroSHEDS catchment upstream of the terrain, for a river too large to extend to.
+
+    Offer it after the person's own terrain and an extension have been ruled out (see the catchment finding's `fixes`).
+    The server copies the river and its crossing from the catchment finding for the terrain's box: no number you type is
+    stored. It changes nothing until a PERSON accepts it on the map; applying its flow (their own series or a constant flow)
+    is a person's act too, and no tool accepts, applies or acknowledges anything. Give the person `ui_url`.
+    """
+    payload: dict = {"reach_id": reach_id, "note": note}
+    if terrain_id is not None:
+        payload["terrain_id"] = terrain_id
+    if lon is not None and lat is not None:
+        payload["lon"] = lon
+        payload["lat"] = lat
+    body, status = await client.post(
+        EXTERNAL_CATCHMENTS_PATH.format(project_id=project_id), json=payload, raise_for_status=False
+    )
+    if status >= 500:
+        raise ToolError(f"Hydrata API returned {status} for POST external-catchments: {str(body)[:300]}")
+    reply = body if isinstance(body, dict) else {"response": body}
+    if status < 400:
+        river = reply.get("river") if isinstance(reply.get("river"), dict) else {}
+        name = river.get("name") or "the river"
+        area = _num(reply.get("area_km2"))
+        source = reply.get("source") if isinstance(reply.get("source"), dict) else {}
+        cite = f"{source.get('name', 'HydroSHEDS')} {source.get('version', 'v1')} ({source.get('grade', 'screening')} grade)"
+        say = (
+            f"I proposed an external catchment for {name}"
+            + (f": {area:,.0f} km² from {cite}." if area is not None else f" from {cite}.")
+            + " It changes nothing until you accept it on the map. After that, apply a flow to it there: a series of your "
+            "own, or a constant flow."
+        )
+        result = {"outcome": "proposed", "http_status": status, **reply, "next_step": PROPOSED_STEP}
+        await _hand_back(
+            result,
+            project_id,
+            {"external_catchment_id": reply.get("id"), "status": reply.get("status")},
+            _clamp(say),
+            panel="catchments",
+        )
+        return json.dumps(result, indent=2)
+    detail = _sentence(reply.get("detail")) or f"HTTP {status}."
+    code = reply.get("error_code")
+    result = {"outcome": "refused", "http_status": status, "error_code": code, "hydrata_reply": reply}
+    if status == 409 and code == "ALREADY_PROPOSED":
+        result["next_step"] = "Do not propose it again. Give the person ui_url: it is waiting for them on the map."
+    elif status == 503 or code == "CATCHMENT_CHECK_UNAVAILABLE":
+        result["next_step"] = (
+            "Tell the person the check could not be read; try again in a moment, or ask for their own terrain."
+        )
+    elif status == 403:
+        result["next_step"] = "Tell the person; a person does this in the browser."
+    else:
+        result["next_step"] = (
+            "Read hydrata_reply, choose a river from its `entering_rivers`, and tell the person what Hydrata said."
+        )
+    await _hand_back(
+        result,
+        project_id,
+        {"http_status": status, "error_code": code},
+        _clamp(f"{detail} Nothing was proposed."),
+        panel="catchments",
+    )
     return json.dumps(result, indent=2)
