@@ -1536,7 +1536,7 @@ RAW_DETAIL = "Agent: reach_id 5 is not in entering_rivers; Choose another and ca
     [
         (503, "CATCHMENT_CHECK_UNAVAILABLE", "couldn't check your terrain's catchment"),
         (400, "NO_SUCH_ENTERING_RIVER", "doesn't flow into your terrain"),
-        (400, "NOT_AN_INFLOW", "doesn't bring water into your terrain"),
+        (400, "NOT_AN_INFLOW", "doesn't need an external catchment"),
         (400, "NO_SUCH_CROSSING", "couldn't find a river crossing"),
         (400, "AMBIGUOUS_CROSSING", "crosses the edge of your terrain more than once"),
         (400, "TERRAIN_BOX_UNKNOWN", "doesn't know the edges of your terrain"),

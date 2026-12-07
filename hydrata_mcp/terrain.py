@@ -2719,7 +2719,7 @@ async def propose_external_catchment(
         words = "That river doesn't flow into your terrain, so I didn't propose anything."
         result["next_step"] = _pick
     elif code == "NOT_AN_INFLOW":
-        words = "That river doesn't bring water into your terrain, so I didn't propose anything."
+        words = "That river doesn't need an external catchment, so I didn't propose anything."
         result["next_step"] = (
             "Read hydrata_reply (its `why`), then choose another river from its `entering_rivers`; tell the person."
         )
