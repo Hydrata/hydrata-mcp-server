@@ -408,7 +408,11 @@ def _without_inferred_guess(record: dict) -> dict:
 
 
 # TASK-4459 (D16): the agent's own words, not the API's: leaving ground out overrules the terrain, so a person does it.
-EXTRAPOLATED_PERSON_ONLY = "Only a person can leave this ground out, in Catchments. Tell the user."
+EXTRAPOLATED_PERSON_ONLY = "Only you can leave this ground out, in Catchments."
+EXTRAPOLATED_NEXT_STEP = (
+    "Tell the person that only they can leave this ground out, in Catchments; do not do it yourself."
+)
+DATUM_MIX_WORDS = "Do not mix the two sets of heights."
 
 
 def _without_marked_ground(record):
@@ -539,6 +543,7 @@ async def get_terrain(
         summary["extrapolated_ground"] = {
             k: extrapolated.get(k) for k in ("state", "fraction", "cells", "excluded_ground_id")
         }
+    steps: list[str] = []
     if outcome == "ready":
         nodata = record.get("nodata_fraction")
         nodata = f"{nodata:.1%}" if isinstance(nodata, (int, float)) else "an unknown share"
@@ -550,26 +555,31 @@ async def get_terrain(
         if datum["effective_source"] == "inferred":
             say += (
                 f" Hydrata's own check guesses the heights are on {datum['effective']}, but that is "
-                "a guess, not a fact. Ask the user which vertical datum their levels are in "
-                "(for example AHD, EGM2008 or ellipsoidal) before you rely on it, and do not tell "
-                "them it is confirmed."
+                "a guess, not a fact."
+            )
+            steps.append(
+                "Ask the person which vertical datum their levels are in (for example AHD, EGM2008 or ellipsoidal) before "
+                "you rely on it, and do not tell them it is confirmed."
             )
         elif datum["effective"]:
             say += f" Heights are on {datum['effective']} ({datum['effective_source']})."
         else:
-            say += " No vertical datum is recorded: ask the user which datum their levels are in."
+            say += " No vertical datum is recorded."
+            steps.append("Ask the person which datum their levels are in.")
         if mismatch:
-            say += f" WARNING: {_data(mismatch)} Tell the user, and do not mix the two sets of heights."
+            say += f" WARNING: {_data(mismatch)} {DATUM_MIX_WORDS}"
+            steps.append("Tell the person about the datum warning.")
         elif levels is None:
-            say += (
-                " The project has no levels datum yet: find out from the user which datum their levels are on, and "
-                "record their answer with set_levels_datum."
+            say += " The project has no levels datum yet."
+            steps.append(
+                "Find out from the person which datum their levels are on, and record their answer with set_levels_datum."
             )
         if extrapolated and extrapolated.get("state") == "flagged":
             fix = extrapolated.get("fix_sentence")
             say += (
                 f" WARNING: {_data(extrapolated.get('sentence'))} {f'{fix} ' if fix else ''}{EXTRAPOLATED_PERSON_ONLY}"
             )
+            steps.append(EXTRAPOLATED_NEXT_STEP)
         elif extrapolated and extrapolated.get("state") == "left_out":
             say += f" {_data(extrapolated.get('sentence'))}"
     elif outcome == "error":
@@ -578,6 +588,8 @@ async def get_terrain(
         say = "This project has no terrain yet."
     else:
         say = f"The terrain is still importing ({status}); I am still waiting on it."
+    if steps:
+        result["next_step"] = " ".join(steps)
     await _hand_back(
         result,
         project_id,
@@ -624,7 +636,8 @@ async def set_levels_datum(
     name = (recorded or {}).get("label") or (recorded or {}).get("datum") or levels
     say = f"Recorded: your levels are on {_data(str(name))} (project {project_id})."
     if mismatch:
-        say += f" WARNING: {_data(mismatch)} Tell the user, and do not mix the two sets of heights."
+        say += f" WARNING: {_data(mismatch)} {DATUM_MIX_WORDS}"
+        result["next_step"] = "Tell the person about the datum warning."
     summary = {"project_id": project_id, "levels_datum": recorded, "terrain_id": result.get("terrain")}
     if mismatch:
         summary["levels_datum_mismatch"] = mismatch
@@ -1852,9 +1865,9 @@ async def get_terrain_merge(
             f"{record.get('dem_elev_max')} m. {MERGE_GAP_FILLING} Open the link and check the seams."
         )
     elif failure is not None:
-        say = (
-            f"The terrain merge failed, so no merged terrain was made. Hydrata says: {result['error']} "
-            "Tell the user; the merge needs running again with merge_terrains."
+        say = f"The terrain merge failed, so no merged terrain was made. Hydrata says: {result['error']}"
+        result["next_step"] = (
+            "Tell the person the merge failed and why; run it again with merge_terrains only if they ask."
         )
     elif outcome == "error":
         say = f"The merged terrain (terrain {terrain_id}) failed to import; the merge needs running again."
@@ -2739,8 +2752,12 @@ async def propose_external_catchment(
         )
         result["next_step"] = _pick
     elif code == "TERRAIN_BOX_UNKNOWN":
-        words = "I can't tell where the edges of that terrain are yet, so nothing was proposed. It may still be loading."
-        result["next_step"] = "Wait until the terrain is ready, then try again; tell the person what happened."
+        words = "I can't tell where the edges of that terrain are, so nothing was proposed."
+        result["next_step"] = (
+            "Hydrata has no recorded outline for this terrain, and waiting will not add one. Read the terrain with get_terrain: "
+            "if it is still importing, wait for it and try again; if it is ready, ask the person to upload the terrain again "
+            "(or choose a different terrain), then propose again. Tell the person what happened."
+        )
     elif code == "NO_NEW_GROUND":
         words = "That river doesn't add any ground beyond your terrain, so nothing was proposed."
         result["next_step"] = (
