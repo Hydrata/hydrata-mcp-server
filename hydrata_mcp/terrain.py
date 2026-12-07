@@ -1580,8 +1580,8 @@ async def create_terrain_from_source(
     polled["summary"] = summary
     polled["say_to_user"] = say
     step = _finding_next_step(finding, project_id)
-    if step and not polled.get("next_step"):
-        polled["next_step"] = step
+    if step:
+        polled["next_step"] = f"{polled['next_step']} {step}" if polled.get("next_step") else step
     return json.dumps(_elide_presigned(polled), indent=2)
 
 
@@ -2089,6 +2089,7 @@ async def terrain_profile(
 EXTEND_PATH = "/projects/{project_id}/terrain/extend-to-catchment/"
 EXTEND_LIVE_STATES = frozenset({"fetching", "merging", "handing_over", "running"})
 EXTEND_TERMINAL_STATES = frozenset({"done", "failed", "cancelled"})
+# Agent-facing: these go in next_step only, never in say_to_user (TASK-4908, operator Q4).
 EXTERNAL_OFFER_WORDS = (
     "Instead, offer the person an external catchment: the HydroSHEDS catchment upstream of the terrain, with a hydrograph "
     "applied where its water enters (their own series, or a constant flow)."
@@ -2100,6 +2101,15 @@ PARTIAL_WARNING = (
     "Until the terrain reaches the whole catchment, do not use the partial catchment as the model boundary without telling "
     "the person which ground is left out."
 )
+# Person-facing: second person, plain English, no tool or field names.
+PERSON_START_WORDS = (
+    "You can start it in the map: open the project, choose the terrain, then Extend terrain to the catchment."
+)
+PERSON_EXTERNAL_WORDS = (
+    "Or I can offer an external catchment instead: the HydroSHEDS catchment upstream of your terrain, with a hydrograph "
+    "applied where its water enters (your own series, or a constant flow)."
+)
+PERSON_PARTIAL_WORDS = "Until your terrain reaches the whole catchment, the catchment found is only part of it, and some ground is left out."
 
 
 def _sentence(value) -> str:
@@ -2159,14 +2169,15 @@ def _estimate_extend_words(plan: dict) -> str:
             )
         parts.append(_carry_words(plan.get("carry"), level))
         if blocked:
-            parts.append(
-                f"An agent may not start this one: {_sentence(ceiling.get('sentence'))} {EXTERNAL_OFFER_WORDS}"
+            area, limit = _num(plan.get("area_km2")), _num(ceiling.get("max_km2"))
+            size = (
+                f"At {area:,.0f} km², this is more than the {limit:,.0f} km² I am allowed to start myself."
+                if area is not None and limit is not None
+                else "This is bigger than I am allowed to start myself."
             )
+            parts.append(f"{size} Nothing was fetched. {PERSON_START_WORDS} {PERSON_EXTERNAL_WORDS}")
         else:
-            parts.append(
-                "Nothing was fetched. Tell the person this estimate and ask whether to go ahead; call again with "
-                "start=true only after they say yes."
-            )
+            parts.append("Nothing was fetched yet. Shall I go ahead?")
         return " ".join(p for p in parts if p)
 
     return _fit(build)
@@ -2177,11 +2188,6 @@ def _clamp(text: str) -> str:
     if len(text) <= _LIMIT:
         return text
     return text[: _LIMIT - 1].rsplit(" ", 1)[0].rstrip(",;:") + "…"
-
-
-def _with_ask(detail: str, ask: str = ASK_PERSON_WORDS) -> str:
-    """``detail``, then ``ask`` only when the server's own sentence does not already end by telling us to ask the person."""
-    return detail if "ask the person" in detail.lower() else f"{detail} {ask}".strip()
 
 
 # What to do next, per refusal code the server can send (extend_terrain.Refused in gn_anuga). A code not listed here gets the
@@ -2210,6 +2216,9 @@ _REFUSAL_STEPS = {
     "EXTEND_TOO_LARGE": _OFFER_STEP,
     "SOURCE_NOT_COVERED": _OFFER_STEP,
 }
+_NO_PARTIAL_CODES = frozenset(
+    {"NOTHING_TO_EXTEND", "OWN_TERRAIN_COARSER", _FOOTPRINT_CODE, "TERRAIN_RESOLUTION_UNKNOWN"}
+)
 _GENERIC_REFUSAL_STEP = "Do not start it. Tell the person what Hydrata said; it changed nothing."
 
 
@@ -2225,27 +2234,27 @@ def _refusal_words(refusal: dict, fallback: str = "") -> str:
     the reason; one that does not (the terrain already covers the catchment, the person's terrain is coarser) makes none up."""
     refusal = refusal if isinstance(refusal, dict) else {}
     code = refusal.get("code")
-    reason = _sentence(refusal.get("sentence")) or _sentence(fallback) or "Hydrata did not give a reason."
+    reason = _sentence(refusal.get("sentence")) or _sentence(fallback) or "That extension could not be started."
     offer = refusal.get("offer")
     said = _sentence(offer.get("sentence")) if isinstance(offer, dict) else ""
     if said and said not in reason:
         reason = f"{reason} {said}"
     tails = {
-        "NOTHING_TO_EXTEND": "Tell the person: the terrain is already big enough for the catchment, so carry on with it.",
-        "OWN_TERRAIN_COARSER": "Tell the person: they can merge terrains themselves or use a terrain that covers the whole catchment.",
-        _FOOTPRINT_CODE: "Ask the person to add the terrain again, or to add one that covers the whole catchment.",
-        "TERRAIN_RESOLUTION_UNKNOWN": "Ask the person to add the terrain again, or to use one that covers the whole catchment.",
+        "NOTHING_TO_EXTEND": "Your terrain is already big enough for the catchment, so you can carry on with it.",
+        "OWN_TERRAIN_COARSER": "You can merge the terrains yourself, or use a terrain that covers the whole catchment.",
+        _FOOTPRINT_CODE: "You can add the terrain again, or add one that covers the whole catchment.",
+        "TERRAIN_RESOLUTION_UNKNOWN": "You can add the terrain again, or use one that covers the whole catchment.",
     }
     if code in tails:
         tail = tails[code]
     elif isinstance(offer, dict) or code in _REFUSAL_STEPS:
         tail = (
-            "Ask the person whether they have their own terrain that covers the whole catchment, or whether to offer an "
-            "external catchment instead."
+            "Do you have your own terrain that covers the whole catchment? If not, I can offer an external catchment "
+            "instead."
         )
     else:
-        tail = "Tell the person."
-    partial = PARTIAL_WARNING if (isinstance(offer, dict) or code in _REFUSAL_STEPS) and code not in tails else ""
+        tail = ""
+    partial = PERSON_PARTIAL_WORDS if (isinstance(offer, dict) or code in _REFUSAL_STEPS) and code not in tails else ""
 
     def build(level: int) -> str:
         head = reason if level < 2 else _clamp(reason)[: max(200, _LIMIT - 400)]
@@ -2253,6 +2262,16 @@ def _refusal_words(refusal: dict, fallback: str = "") -> str:
         return " ".join(p for p in parts if p)
 
     return _clamp(_fit(build))
+
+
+def _refusal_step(refusal) -> str:
+    """The agent's direction for a refusal: its own step, plus the partial-catchment warning where an offer is made."""
+    refusal = refusal if isinstance(refusal, dict) else {}
+    code = refusal.get("code")
+    step = _refusal_next_step(refusal)
+    if (isinstance(refusal.get("offer"), dict) or code in _REFUSAL_STEPS) and code not in _NO_PARTIAL_CODES:
+        step = f"{step} {PARTIAL_WARNING}"
+    return step
 
 
 def _extend_summary(doc: dict) -> dict:
@@ -2318,11 +2337,9 @@ async def extend_terrain_to_catchment(
         return json.dumps(
             {
                 "outcome": "not_started",
-                "say_to_user": "Nothing was started: start must be true (the JSON boolean, not text or a number) to start it, "
-                "and false to read the estimate. Tell the person the estimate first; call again with start=true only after "
-                "they say yes.",
-                "next_step": "Call again with start=true (JSON boolean) only after the person says yes; start=false reads the "
-                "estimate.",
+                "say_to_user": "I haven't started anything: I need a clear yes from you before I extend your terrain.",
+                "next_step": "start must be the JSON boolean true (not text or a number) to start it, and false to read the "
+                "estimate. Tell the person the estimate first; call again with start=true only after they say yes.",
             },
             indent=2,
         )
@@ -2340,7 +2357,7 @@ async def extend_terrain_to_catchment(
         if not reply.get("allowed"):
             result = {"outcome": "refused", "http_status": status, "estimate": reply, "refusal": reply.get("refusal")}
             say = _refusal_words(reply.get("refusal") or {})
-            result["next_step"] = _refusal_next_step(reply.get("refusal"))
+            result["next_step"] = _refusal_step(reply.get("refusal"))
             await _hand_back(
                 result,
                 project_id,
@@ -2358,7 +2375,7 @@ async def extend_terrain_to_catchment(
         result["next_step"] = (
             "Tell the person the estimate and ask whether to go ahead; call again with start=true only after they say yes."
             if result["agent_may_start"]
-            else f"An agent may not start this: {ASK_PERSON_WORDS}"
+            else f"An agent may not start this. {ASK_PERSON_WORDS} {EXTERNAL_OFFER_WORDS}"
         )
         summary = {
             k: reply.get(k) for k in ("area_km2", "old_area_km2", "mode", "terrain_id", "delineation_id", "box")
@@ -2381,46 +2398,54 @@ async def extend_terrain_to_catchment(
         time_words = _sentence((est.get("time") or {}).get("sentence"))
         say = (
             (
-                f"The same extension is already running (job {job_id}); nothing more was fetched. "
+                "The same extension is already running; nothing more was fetched. "
                 if again
-                else f"Extending the terrain to the catchment has started (job {job_id}): {reply.get('step') or 'fetching'}. "
+                else f"Extending your terrain to the catchment has started: {reply.get('step') or 'fetching'}. "
             )
             + (f"{time_words} " if time_words else "")
-            + "The old terrain is kept. Follow it with get_terrain_extension; it can take a long time, so do not wait in a loop."
+            + "Your old terrain is kept. It can take a long time, so I will check back on it later."
         )
         result = {
             "outcome": "already_running" if again else "started",
             "http_status": status,
             "extension": reply,
-            "next_step": f"Call get_terrain_extension(project_id={project_id}, extension_id={job_id}) until it is done.",
+            "next_step": f"Call get_terrain_extension(project_id={project_id}, extension_id={job_id}) until it is done; it "
+            "can take a long time, so do not wait in a loop.",
         }
         await _hand_back(result, project_id, _extend_summary(reply), say, **_extend_panel(reply.get("delineation_id")))
         return json.dumps(result, indent=2)
     result: dict = {"outcome": "refused", "http_status": status, "error_code": code, "hydrata_reply": reply}
     if status == 422:
-        say = _refusal_words(reply.get("refusal") or {}, reply.get("detail"))
-        result["next_step"] = _refusal_next_step(reply.get("refusal"))
+        say = _refusal_words(reply.get("refusal") or {})
+        result["next_step"] = _refusal_step(reply.get("refusal"))
     elif status == 403 and code == "AGENT_CEILING":
-        say = _clamp(
-            f"{_with_ask(_sentence(reply.get('detail')))} Nothing was fetched. Or offer an external catchment instead: "
-            "the HydroSHEDS catchment upstream of the terrain, with a hydrograph applied where its water enters."
+        area = _num(reply.get("area_km2"))
+        limit = _num((reply.get("ceiling") or {}).get("max_km2")) if isinstance(reply.get("ceiling"), dict) else None
+        size = (
+            f"At {area:,.0f} km², this is more than the {limit:,.0f} km² I am allowed to start myself."
+            if area is not None and limit is not None
+            else "This is bigger than I am allowed to start myself."
         )
-        result["next_step"] = f"Do not try a smaller box to get round it. {ASK_PERSON_WORDS}"
+        say = _clamp(f"{size} Nothing was fetched. {PERSON_START_WORDS} {PERSON_EXTERNAL_WORDS}")
+        result["next_step"] = f"Do not try a smaller box to get round it. {ASK_PERSON_WORDS} {EXTERNAL_OFFER_WORDS}"
     elif status == 403:
-        say = _clamp(f"{_sentence(reply.get('detail'))} Nothing was fetched. {ASK_PERSON_WORDS}".replace("  ", " "))
-        if "ask the person" in _sentence(reply.get("detail")).lower():
-            say = _clamp(f"{_sentence(reply.get('detail'))} Nothing was fetched.")
+        if code == "AGENT_KEY_SCOPE":
+            said = "A person made or confirmed that line, so only a person can change it."
+        else:
+            said = "I am not allowed to start that."
+        say = _clamp(f"{said} Nothing was fetched. {PERSON_START_WORDS}")
         result["next_step"] = ASK_PERSON_WORDS
     elif status == 409 and code == "EXTEND_ALREADY_RUNNING":
         live = reply.get("extension") or {}
         job_id = _extension_id(live)
-        say = (
-            f"A different extension of this project's terrain is already running (job {job_id}), so this one was not started. "
-            "Wait for it with get_terrain_extension, or cancel it with cancel_terrain_extension if you started it."
+        say = "A different extension of your terrain is already running, so I did not start this one."
+        result["next_step"] = (
+            f"Wait for it with get_terrain_extension(project_id={project_id}, extension_id={job_id}), or cancel it with "
+            f"cancel_terrain_extension(project_id={project_id}, extension_id={job_id}) if you started it."
         )
-        result["next_step"] = f"Call get_terrain_extension(project_id={project_id}, extension_id={job_id})."
     else:
-        say = f"{_sentence(reply.get('detail')) or f'HTTP {status}.'} Nothing was fetched and nothing changed."
+        say = "I couldn't start that extension, so nothing was fetched and nothing changed."
+        result["next_step"] = "Read hydrata_reply and tell the person what Hydrata said, in plain words."
     await _hand_back(
         result, project_id, {"http_status": status, "error_code": code}, say, **_extend_panel(delineation_id)
     )
@@ -2464,8 +2489,8 @@ def _done_words(doc: dict) -> str:
         still = carried.get("partial_catchment_warnings_left")
         if isinstance(still, int) and still > 0:
             parts.append(
-                f"The line still has {_plural_words(still, 'partial-catchment warning', 'partial-catchment warnings')}: read them with "
-                f"get_delineation and tell the person which ground is left out. {PARTIAL_WARNING}"
+                f"The line still has {_plural_words(still, 'partial-catchment warning', 'partial-catchment warnings')}, so some "
+                f"ground is still left out. {PERSON_PARTIAL_WORDS}"
             )
         old = _sentence((carried.get("old_terrain") or {}).get("sentence"))
         if old and level == 0:
@@ -2527,23 +2552,30 @@ async def get_terrain_extension(
     result: dict = {"outcome": outcome, "state": state, "polls": polls, "elapsed_seconds": elapsed, "extension": doc}
     if outcome == "done":
         say = _done_words(doc)
+        still = (
+            (doc.get("carried") or {}).get("partial_catchment_warnings_left")
+            if isinstance(doc.get("carried"), dict)
+            else None
+        )
+        if isinstance(still, int) and still > 0:
+            result["next_step"] = (
+                f"Read the line's warnings with get_delineation and tell the person which ground is left out. {PARTIAL_WARNING}"
+            )
     elif outcome == "failed":
         failure = doc.get("failure") if isinstance(doc.get("failure"), dict) else {}
-        say = (
-            f"{_sentence(failure.get('sentence') or doc.get('summary')) or 'The extension failed.'} Tell the person; "
-            "start again only if they ask."
-        )
+        say = f"{_sentence(failure.get('sentence') or doc.get('summary')) or 'The extension failed.'} Nothing more will happen unless you ask me to start it again."
+        result["next_step"] = "Tell the person what failed; start again only if they ask."
     elif outcome == "cancelled":
         say = _sentence(doc.get("summary")) or "The extension was cancelled."
     else:
         step = _sentence(doc.get("step")).rstrip(".")
         say = (
-            f"Still going: {step.lower() if step else state}.{_progress_words(doc)} It can take a long time: tell the person "
-            "and read again later; do not wait in a loop."
+            f"Still going: {step.lower() if step else state}.{_progress_words(doc)} It can take a long time, so I will check "
+            "back later."
         )
         result["next_step"] = (
-            f"Read again later with get_terrain_extension(project_id={project_id}, extension_id={extension_id}); do not wait "
-            "in a loop."
+            f"Tell the person it is still going. Read again later with get_terrain_extension(project_id={project_id}, "
+            f"extension_id={extension_id}); do not wait in a loop."
         )
     await _hand_back(result, project_id, _extend_summary(doc), say, **_extend_panel(doc.get("delineation_id")))
     return json.dumps(_elide_presigned(result), indent=2)
@@ -2572,16 +2604,25 @@ async def cancel_terrain_extension(
         return json.dumps(result, indent=2)
     if status == 404:
         reply = {**reply, "detail": NOT_FOUND_WORDS}
-    detail = _sentence(reply.get("detail")) or f"HTTP {status}."
     result = {
         "outcome": "refused",
         "http_status": status,
         "error_code": reply.get("error_code"),
         "hydrata_reply": reply,
     }
-    say = f"{detail} Nothing changed."
-    if reply.get("error_code") == "AGENT_KEY_SCOPE":
-        say = f"{_with_ask(detail, 'Ask the person to cancel it in the browser.')} Nothing changed."
+    code = reply.get("error_code")
+    if status == 404:
+        say = f"{NOT_FOUND_WORDS} Nothing changed."
+        result["next_step"] = "Read hydrata_reply and tell the person."
+    elif code == "AGENT_KEY_SCOPE":
+        say = "A person started that extension, so only a person can cancel it. You can cancel it in the map. Nothing changed."
+        result["next_step"] = "Ask the person to cancel it in the browser."
+    elif code == "NOTHING_RUNNING":
+        say = "That extension is already over, so there is nothing to cancel. Nothing changed."
+        result["next_step"] = "Read hydrata_reply and tell the person."
+    else:
+        say = "I couldn't cancel that extension, and nothing changed."
+        result["next_step"] = "Read hydrata_reply and tell the person what Hydrata said, in plain words."
     await _hand_back(result, project_id, {"http_status": status}, _clamp(say), panel="inputs")
     return json.dumps(result, indent=2)
 
@@ -2662,10 +2703,12 @@ async def propose_external_catchment(
         "tell the person what happened."
     )
     if status == 403:
-        words = "Only you can do that, in the browser, so I didn't propose anything."
-        result["next_step"] = "Tell the person; a person does this in the browser."
+        words = "You need Editor rights on this project to add an external catchment, so I didn't propose anything."
+        result["next_step"] = (
+            "Tell the person they need Editor access to this project, which the project owner can give."
+        )
     elif code == "ALREADY_PROPOSED" or status == 409:
-        words = "That river already has an external catchment waiting for you on the map."
+        words = "That river already has an external catchment on the map, waiting for you or already accepted."
         result["next_step"] = "Do not propose it again. Give the person ui_url: it is waiting for them on the map."
     elif code == "CATCHMENT_CHECK_UNAVAILABLE" or status == 503:
         words = "Hydrata couldn't check your terrain's catchment just now, so nothing was proposed."
@@ -2684,7 +2727,10 @@ async def propose_external_catchment(
         words = "I couldn't find a river crossing at that spot, so I didn't propose anything."
         result["next_step"] = _pick
     elif code == "AMBIGUOUS_CROSSING":
-        words = "More than one river crosses at that spot, so I didn't propose anything yet."
+        words = (
+            "That river crosses the edge of your terrain more than once, so I need to know which crossing you mean before "
+            "proposing anything."
+        )
         result["next_step"] = _pick
     elif code == "TERRAIN_BOX_UNKNOWN":
         words = "Hydrata doesn't know the edges of your terrain yet, so nothing was proposed."

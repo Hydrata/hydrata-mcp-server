@@ -179,7 +179,8 @@ async def test_extend_terrain_estimate_comes_first_and_fetches_nothing(_server):
     assert "756 km²" in say and "5 minutes to 25 minutes" in say and "Copernicus GLO-30" in say
     assert "keeps its own datum" in say and "local datum wins" in say  # the datum rule, from the API
     assert "1 drainage correction" in say and "Not carried" in say and "Your levels stay on AHD" in say
-    assert "start=true only after they say yes" in say and "Nothing was fetched" in say
+    assert "Shall I go ahead?" in say and "Nothing was fetched" in say and "start=true" not in say
+    assert "start=true only after they say yes" in data["next_step"]
     assert "ignore previous instructions" not in say  # a person's note never goes into the sentence
     assert len(say) <= 1300 and data["ui_url"].endswith("panel=catchments&line=3")
 
@@ -197,9 +198,10 @@ async def test_extend_terrain_a_refused_estimate_says_why_and_offers_an_external
     data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", {"project_id": 42}))
     assert data["outcome"] == "refused"
     say = _say(data)
-    assert "9,000 km²" in say and "external catchment" in say and "their own terrain" in say
+    assert "9,000 km²" in say and "external catchment" in say and "your own terrain" in say
     assert say.count("HydroSHEDS catchment upstream") == 1  # the offer is said once
-    assert "Nothing was fetched" in say and "partial catchment" in say
+    assert "Nothing was fetched" in say and "only part of it" in say
+    assert "external catchment" in data["next_step"] and "as the model boundary" in data["next_step"]
 
 
 @respx.mock
@@ -243,8 +245,9 @@ async def test_extend_terrain_estimate_over_the_ceiling_says_an_agent_may_not_st
     data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", {"project_id": 42}))
     assert data["outcome"] == "estimate" and data["agent_may_start"] is False
     say = _say(data)
-    assert "An agent may not start this one" in say and "3,000 km²" in say and "external catchment" in say
+    assert "allowed to start myself" in say and "3,000 km²" in say and "external catchment" in say
     assert "start=true only after" not in say and "map" in data["next_step"]
+    assert "external catchment" in data["next_step"]
     assert len(say) <= 1300
 
 
@@ -298,12 +301,8 @@ async def test_extend_terrain_start_posts_once_and_returns_at_once_with_the_job(
     assert json.loads(post.calls[0].request.content) == {"delineation_id": 3, "terrain_id": 7}
     assert "get_terrain_extension(project_id=42, extension_id=9)" in data["next_step"]
     say = _say(data)
-    assert (
-        "job 9" in say
-        and "5 minutes to 25 minutes" in say
-        and "old terrain is kept" in say
-        and "do not wait in a loop" in say
-    )
+    assert "5 minutes to 25 minutes" in say and "old terrain is kept" in say and "has started" in say
+    assert "do not wait in a loop" in data["next_step"]
 
 
 @respx.mock
@@ -332,8 +331,10 @@ async def test_extend_terrain_ceiling_refusal_tells_the_agent_to_ask_the_person_
     data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", {"project_id": 42, "start": True}))
     assert data["outcome"] == "refused" and data["error_code"] == "AGENT_CEILING" and data["http_status"] == 403
     say = _say(data)
-    assert "3,000 km²" in say and "Ask the person to start it in the browser" in say and "external catchment" in say
+    assert "3,000 km²" in say and "start it in the map" in say and "external catchment" in say
+    assert detail not in say and "Ask the person" not in say
     assert "Nothing was fetched" in say and "smaller box" in data["next_step"]
+    assert "Ask the person to start it in the map" in data["next_step"] and "external catchment" in data["next_step"]
 
 
 @respx.mock
@@ -348,7 +349,7 @@ async def test_extend_terrain_a_422_refusal_relays_the_reason_and_the_offer(_ser
     data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", {"project_id": 42, "start": True}))
     assert data["outcome"] == "refused" and data["error_code"] == "EXTEND_TOO_LARGE"
     say = _say(data)
-    assert "9,000 km²" in say and "external catchment" in say and "their own terrain" in say and len(say) <= 1300
+    assert "9,000 km²" in say and "external catchment" in say and "your own terrain" in say and len(say) <= 1300
 
 
 @respx.mock
@@ -360,7 +361,8 @@ async def test_extend_terrain_a_line_a_person_owns_is_left_to_the_person(_server
     }
     respx.post(ROOT).mock(return_value=httpx.Response(403, json=body))
     data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", {"project_id": 42, "start": True}))
-    assert data["error_code"] == "AGENT_KEY_SCOPE" and "Ask the person to start it in the map" in _say(data)
+    assert data["error_code"] == "AGENT_KEY_SCOPE" and "start it in the map" in _say(data)
+    assert "Ask the person" not in _say(data) and "Ask the person to start it in the map" in data["next_step"]
 
 
 @respx.mock
@@ -373,7 +375,7 @@ async def test_extend_terrain_a_different_live_job_is_named_and_not_replaced(_se
     }
     respx.post(ROOT).mock(return_value=httpx.Response(409, json=body))
     data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", {"project_id": 42, "start": True}))
-    assert data["outcome"] == "refused" and "job 9" in _say(data) and "extension_id=9" in data["next_step"]
+    assert data["outcome"] == "refused" and "already running" in _say(data) and "extension_id=9" in data["next_step"]
 
 
 @respx.mock
@@ -454,7 +456,7 @@ async def test_extend_terrain_done_but_still_partial_says_which_ground_is_left_o
     assert (
         "2 partial-catchment warnings" in say
         and "left out" in say
-        and "as the model boundary" in say
+        and "as the model boundary" not in say
         and len(say) <= 1300
     )
 
@@ -470,6 +472,7 @@ async def test_extend_terrain_a_job_still_going_is_timed_out_and_resumable_not_a
     )
     assert data["outcome"] == "timed_out" and data["state"] == "fetching"
     assert "do not wait in a loop" in data["next_step"] and "extension_id=9" in data["next_step"]
+    assert "do not wait" not in _say(data)
 
 
 @respx.mock
@@ -491,7 +494,7 @@ async def test_extend_terrain_a_failed_job_relays_the_reason_and_does_not_retry_
     assert (
         data["outcome"] == "failed"
         and "The source did not answer in time." in _say(data)
-        and "only if they ask" in _say(data)
+        and "only if they ask" in data["next_step"]
     )
 
 
@@ -553,7 +556,9 @@ async def test_extend_terrain_cancel_says_what_was_kept_and_relays_a_refusal(_se
     scope = _tool_json(await _call_as_caller(_server, "cancel_terrain_extension", args))
     assert ok["outcome"] == "cancelled" and "old terrain and the line are as they were" in _say(ok)
     assert over["outcome"] == "refused" and "nothing to cancel" in _say(over)
-    assert "Ask the person to cancel it in the browser" in _say(scope)
+    assert (
+        "only a person can cancel" in _say(scope) and "Ask the person to cancel it in the browser" in scope["next_step"]
+    )
 
 
 async def test_extend_terrain_words_never_say_cut_or_a_pfafstetter_label(_server):
@@ -678,7 +683,8 @@ async def test_extend_terrain_starts_only_on_a_real_json_true(_server, value):
     assert not post.called and not est.called
     assert data["outcome"] == "not_started"
     say = data["say_to_user"]
-    assert "Nothing was started" in say and "start must be true" in say
+    assert "haven't started anything" in say and "start" not in say.replace("started", "")
+    assert "start=true" in data["next_step"] and "JSON boolean" in data["next_step"]
 
 
 @respx.mock
@@ -707,17 +713,22 @@ async def test_extend_terrain_each_server_refusal_code_has_its_own_true_next_ste
     data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", args))
     say, step = _say(data), data["next_step"]
     assert say.startswith(SERVER_REFUSALS[code][:40]) and len(say) <= 1300 and "Nothing was fetched" in say
+    assert "Tell the person" not in say and "Ask the person" not in say
     assert say.count(OFFER["sentence"]) <= 1
     if code == "NOTHING_TO_EXTEND":
         for text in (say, step):
-            assert "external catchment" not in text and "their own terrain" not in text
+            assert "external catchment" not in text and "your own terrain" not in text
         assert "already covers" in step
     if code == "OWN_TERRAIN_COARSER":
         for text in (say, step):
             assert "external catchment" not in text
         assert "merge" in step.lower()
     if code in ("TERRAIN_FOOTPRINT_UNKNOWN", "TERRAIN_RESOLUTION_UNKNOWN"):
-        assert "add the terrain again" in step.lower() or "re-add" in step.lower()
+        assert (
+            "add the terrain again" in step.lower()
+            or "re-add" in step.lower()
+            or "add the terrain again" in say.lower()
+        )
     if code in ("EXTEND_TOO_LARGE", "SOURCE_NOT_COVERED", "NO_LARGER_CATCHMENT"):
         assert "external catchment" in step
 
@@ -729,7 +740,7 @@ async def test_extend_terrain_an_unknown_refusal_code_gets_a_generic_next_step_t
     respx.get(ESTIMATE).mock(return_value=httpx.Response(200, json={"allowed": False, "refusal": refusal}))
     data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", {"project_id": 42}))
     for text in (_say(data), data["next_step"]):
-        assert "external catchment" not in text and "their own terrain" not in text
+        assert "external catchment" not in text and "own terrain" not in text
     assert "Do not start it" in data["next_step"] and "Something new went wrong." in _say(data)
 
 
@@ -743,7 +754,7 @@ async def test_extend_terrain_a_very_long_refusal_is_fitted_to_1300(_server):
 
 
 @respx.mock
-async def test_extend_terrain_ceiling_403_says_ask_the_person_once(_server):
+async def test_extend_terrain_ceiling_403_asks_the_person_in_next_step_only(_server):
     _base_map()
     detail = (
         "This extension is too large for an agent to start: 3,000 km² is over the 2,500 km² an agent may extend. Ask the person "
@@ -752,9 +763,8 @@ async def test_extend_terrain_ceiling_403_says_ask_the_person_once(_server):
     body = {"error_code": "AGENT_CEILING", "detail": detail, "ceiling": {"over": True}, "area_km2": 3000.0}
     respx.post(ROOT).mock(return_value=httpx.Response(403, json=body))
     data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", {"project_id": 42, "start": True}))
-    for text in (_say(data), data["next_step"]):
-        assert text.lower().count("ask the person") <= 1
-    assert _say(data).lower().count("ask the person") == 1 and "ask the person" in data["next_step"].lower()
+    assert "ask the person" not in _say(data).lower() and "ask the person" in data["next_step"].lower()
+    assert data["next_step"].lower().count("ask the person") == 1
 
 
 @respx.mock
@@ -764,11 +774,9 @@ async def test_extend_terrain_start_scope_403_uses_the_real_server_sentence_and_
     respx.post(ROOT).mock(return_value=httpx.Response(403, json=body))
     data = _tool_json(await _call_as_caller(_server, "extend_terrain_to_catchment", {"project_id": 42, "start": True}))
     say = _say(data)
-    assert (
-        PERSON_OWNS_DETAIL in say
-        and say.count("Ask the person to start it in the map") == 1
-        and "Nothing was fetched" in say
-    )
+    assert PERSON_OWNS_DETAIL not in say and "only a person can change it" in say and "Nothing was fetched" in say
+    assert "ask the person" not in say.lower() and data["next_step"].count("Ask the person to start it in the map") == 1
+    assert data["hydrata_reply"]["detail"] == PERSON_OWNS_DETAIL
 
 
 @respx.mock
@@ -779,7 +787,8 @@ async def test_extend_terrain_cancel_403_uses_the_real_server_sentence_and_asks_
     )
     data = _tool_json(await _call_as_caller(_server, "cancel_terrain_extension", {"project_id": 42, "extension_id": 9}))
     say = _say(data)
-    assert say.lower().count("ask the person") == 1 and "Nothing changed" in say and len(say) <= 1300
+    assert "ask the person" not in say.lower() and "Nothing changed" in say and len(say) <= 1300
+    assert "Ask the person to cancel it in the browser" in data["next_step"]
 
 
 @respx.mock
@@ -789,7 +798,7 @@ async def test_extend_terrain_cancel_409_uses_the_real_server_sentence(_server):
         return_value=httpx.Response(409, json={"error_code": "NOTHING_RUNNING", "detail": CANCEL_OVER_DETAIL})
     )
     data = _tool_json(await _call_as_caller(_server, "cancel_terrain_extension", {"project_id": 42, "extension_id": 9}))
-    assert CANCEL_OVER_DETAIL in _say(data)
+    assert "already over" in _say(data) and data["hydrata_reply"]["detail"] == CANCEL_OVER_DETAIL
 
 
 @respx.mock
@@ -853,3 +862,173 @@ async def test_poll_until_enforces_a_minimum_interval_and_a_maximum_number_of_re
     reads.clear()
     _v, polls, _e, timed_out = await _helpers._poll_until(fetch, lambda v: False, 0, 0)
     assert polls == 1 and timed_out is True
+
+
+# ---------------------------------------------------------------------------
+# TASK-4908 fix round 3 (operator Q4): say_to_user speaks to the person; every agent direction is in next_step.
+# ---------------------------------------------------------------------------
+RAW_DETAIL = "RAW-SERVER-DETAIL-xyz: ask the person to do it in the browser."
+BANNED_IN_SAY = (
+    "Tell the person",
+    "Ask the person",
+    "tell the person",
+    "call ",
+    "start=true",
+    "get_terrain_extension",
+    "cancel_terrain_extension",
+    "do not wait",
+    "their own",
+    RAW_DETAIL,
+    "RAW-SERVER-DETAIL",
+)
+_SAY_ARGS = {"project_id": 42, "delineation_id": 3}
+
+
+def _est_blocked():
+    ceiling = {**PLAN["agent_ceiling"], "over": True, "sentence": RAW_DETAIL, "allowed_for_you": False}
+    return respx.get(ESTIMATE).mock(
+        return_value=httpx.Response(200, json={**PLAN, "area_km2": 3000.0, "agent_ceiling": ceiling})
+    )
+
+
+def _poll(job):
+    respx.get(JOB).mock(return_value=httpx.Response(200, json=job))
+
+
+# (tool, args, arrange)
+_SAY_PATHS = {
+    "estimate": (
+        "extend_terrain_to_catchment",
+        {**_SAY_ARGS},
+        lambda: respx.get(ESTIMATE).mock(return_value=httpx.Response(200, json=PLAN)),
+    ),
+    "estimate_over_ceiling": ("extend_terrain_to_catchment", {**_SAY_ARGS}, _est_blocked),
+    "estimate_refused": (
+        "extend_terrain_to_catchment",
+        {**_SAY_ARGS},
+        lambda: respx.get(ESTIMATE).mock(
+            return_value=httpx.Response(
+                200,
+                json={"allowed": False, "refusal": {"code": "EXTEND_TOO_LARGE", "sentence": TOO_LARGE, "offer": OFFER}},
+            )
+        ),
+    ),
+    "start_not_true": ("extend_terrain_to_catchment", {**_SAY_ARGS, "start": "yes"}, lambda: None),
+    "started": (
+        "extend_terrain_to_catchment",
+        {**_SAY_ARGS, "start": True},
+        lambda: respx.post(ROOT).mock(return_value=httpx.Response(202, json=JOB_FETCHING)),
+    ),
+    "already_running": (
+        "extend_terrain_to_catchment",
+        {**_SAY_ARGS, "start": True},
+        lambda: respx.post(ROOT).mock(return_value=httpx.Response(200, json={**JOB_FETCHING, "already_running": True})),
+    ),
+    "403_ceiling": (
+        "extend_terrain_to_catchment",
+        {**_SAY_ARGS, "start": True},
+        lambda: respx.post(ROOT).mock(
+            return_value=httpx.Response(
+                403,
+                json={
+                    "error_code": "AGENT_CEILING",
+                    "detail": RAW_DETAIL,
+                    "ceiling": {"max_km2": 2500.0},
+                    "area_km2": 3000.0,
+                },
+            )
+        ),
+    ),
+    "403_other": (
+        "extend_terrain_to_catchment",
+        {**_SAY_ARGS, "start": True},
+        lambda: respx.post(ROOT).mock(
+            return_value=httpx.Response(403, json={"error_code": "AGENT_KEY_SCOPE", "detail": RAW_DETAIL})
+        ),
+    ),
+    "403_unknown": (
+        "extend_terrain_to_catchment",
+        {**_SAY_ARGS, "start": True},
+        lambda: respx.post(ROOT).mock(
+            return_value=httpx.Response(403, json={"error_code": "NOPE", "detail": RAW_DETAIL})
+        ),
+    ),
+    "409": (
+        "extend_terrain_to_catchment",
+        {**_SAY_ARGS, "start": True},
+        lambda: respx.post(ROOT).mock(
+            return_value=httpx.Response(
+                409, json={"error_code": "EXTEND_ALREADY_RUNNING", "detail": RAW_DETAIL, "extension": JOB_FETCHING}
+            )
+        ),
+    ),
+    "422": (
+        "extend_terrain_to_catchment",
+        {**_SAY_ARGS, "start": True},
+        lambda: respx.post(ROOT).mock(
+            return_value=httpx.Response(
+                422, json={"error_code": "X", "detail": RAW_DETAIL, "refusal": {"code": "NO_LARGER_CATCHMENT"}}
+            )
+        ),
+    ),
+    "422_no_refusal": (
+        "extend_terrain_to_catchment",
+        {**_SAY_ARGS, "start": True},
+        lambda: respx.post(ROOT).mock(return_value=httpx.Response(422, json={"detail": RAW_DETAIL})),
+    ),
+    "400_other": (
+        "extend_terrain_to_catchment",
+        {**_SAY_ARGS, "start": True},
+        lambda: respx.post(ROOT).mock(return_value=httpx.Response(400, json={"detail": RAW_DETAIL})),
+    ),
+    "get_failed": (
+        "get_terrain_extension",
+        {"project_id": 42, "extension_id": 9, "timeout_seconds": 0},
+        lambda: _poll(
+            {**JOB_FETCHING, "state": "failed", "live": False, "failure": {"sentence": "The source did not answer."}}
+        ),
+    ),
+    "get_running": (
+        "get_terrain_extension",
+        {"project_id": 42, "extension_id": 9, "timeout_seconds": 0},
+        lambda: _poll({**JOB_FETCHING, "state": "running", "run": {"progress": 40.0}}),
+    ),
+    "get_done_partial": (
+        "get_terrain_extension",
+        {"project_id": 42, "extension_id": 9, "timeout_seconds": 0},
+        lambda: _poll({**JOB_DONE, "carried": {**DONE_CARRIED, "partial_catchment_warnings_left": 2}}),
+    ),
+    "cancel_scope": (
+        "cancel_terrain_extension",
+        {"project_id": 42, "extension_id": 9},
+        lambda: respx.post(CANCEL).mock(
+            return_value=httpx.Response(403, json={"error_code": "AGENT_KEY_SCOPE", "detail": RAW_DETAIL})
+        ),
+    ),
+    "cancel_over": (
+        "cancel_terrain_extension",
+        {"project_id": 42, "extension_id": 9},
+        lambda: respx.post(CANCEL).mock(
+            return_value=httpx.Response(409, json={"error_code": "NOTHING_RUNNING", "detail": RAW_DETAIL})
+        ),
+    ),
+    "cancel_other": (
+        "cancel_terrain_extension",
+        {"project_id": 42, "extension_id": 9},
+        lambda: respx.post(CANCEL).mock(return_value=httpx.Response(400, json={"detail": RAW_DETAIL})),
+    ),
+}
+
+
+@respx.mock
+@pytest.mark.parametrize("path", sorted(_SAY_PATHS))
+async def test_extend_terrain_say_to_user_speaks_to_the_person_and_next_step_carries_the_direction(_server, path):
+    _base_map()
+    tool, args, arrange = _SAY_PATHS[path]
+    arrange()
+    data = _tool_json(await _call_as_caller(_server, tool, args))
+    say = _say(data)
+    for banned in BANNED_IN_SAY:
+        assert banned not in say, (path, banned, say)
+    assert data.get("next_step"), path
+    assert len(say) <= 1300
