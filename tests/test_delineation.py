@@ -1709,7 +1709,10 @@ async def test_promote_catchments_is_refused_for_an_unconfirmed_line_and_says_a_
     data = _tool_json(await _call_as_caller(_server, "adopt_catchments", {"project_id": 42, "delineation_id": 9}))
     assert data["outcome"] == "refused" and data["error_code"] == "NOT_CONFIRMED" and data["http_status"] == 409
     assert data["say_to_user"].startswith("Adoption refused: Confirm the line first: ")
-    assert "Ask the user to check and confirm the line in the browser" in data["say_to_user"]
+    assert (
+        "Check and confirm the line in the browser" in data["say_to_user"] and "Ask the user" not in data["say_to_user"]
+    )
+    assert "Ask the person to check and confirm the line in the browser" in data["next_step"]
     assert data["ui_url"].endswith(MAP_URL)
 
 
@@ -1736,7 +1739,8 @@ async def test_promote_catchments_again_asks_the_user_first_and_reads_the_change
     )
     refused = _tool_json(await _call_as_caller(_server, "adopt_catchments", {"project_id": 42, "delineation_id": 9}))
     assert refused["error_code"] == "ADOPTED_ALREADY" and refused["adopted_layer"]["line_changed_since"] is True
-    assert "Ask the user" in refused["say_to_user"] and "replace=true" in refused["say_to_user"]
+    assert "Ask the user" not in refused["say_to_user"] and "replace=true" not in refused["say_to_user"]
+    assert "Ask the person" in refused["next_step"] and "replace=true" in refused["next_step"]
     assert "the line has changed since" in refused["say_to_user"] and "print" not in refused["say_to_user"]
     done = _tool_json(
         await _call_as_caller(_server, "adopt_catchments", {"project_id": 42, "delineation_id": 9, "replace": True})
@@ -1764,7 +1768,7 @@ async def test_adopt_again_refusal_never_says_promote_to_the_agent(_server, api_
     )
     refused = _tool_json(await _call_as_caller(_server, "adopt_catchments", {"project_id": 42, "delineation_id": 9}))
     assert refused["error_code"] == "ADOPTED_ALREADY" and refused["summary"]["error_code"] == "ADOPTED_ALREADY"
-    assert refused["adopted_layer"]["line_changed_since"] is False and "replace=true" in refused["say_to_user"]
+    assert refused["adopted_layer"]["line_changed_since"] is False and "replace=true" in refused["next_step"]
     assert "promot" not in json.dumps({k: v for k, v in refused.items() if k != "ui_url"}).lower()
 
 

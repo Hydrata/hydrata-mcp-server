@@ -70,7 +70,8 @@ class TestProjectLevelsDatum:
         )
         respx.get(f"{BASE}/projects/1/terrain/").mock(return_value=httpx.Response(200, json=[]))
         data = json.loads(await _server.get_project(project_id=1))
-        assert data["levels_datum"] is None and "ask the user" in data["say_to_user"]
+        assert data["levels_datum"] is None and "ask the user" not in data["say_to_user"].lower()
+        assert "Ask the person which datum" in data["next_step"]
 
     @respx.mock
     async def test_levels_datum_unset_with_a_terrain_names_set_levels_datum(self, _server):
@@ -79,9 +80,9 @@ class TestProjectLevelsDatum:
             return_value=httpx.Response(200, json={"id": 1, "name": "P", "base_map": 5})
         )
         respx.get(f"{BASE}/projects/1/terrain/").mock(return_value=httpx.Response(200, json=[{"id": 3}]))
-        say = json.loads(await _server.get_project(project_id=1))["say_to_user"]
-        assert "ask the user" in say and "set_levels_datum" in say
-        assert "create_terrain_from_source" not in say
+        data = json.loads(await _server.get_project(project_id=1))
+        assert "ask the user" not in data["say_to_user"].lower() and "set_levels_datum" in data["next_step"]
+        assert "create_terrain_from_source" not in data["say_to_user"] + data["next_step"]
 
     @respx.mock
     async def test_levels_datum_unset_without_a_terrain_does_not_name_set_levels_datum(self, _server):
@@ -89,5 +90,6 @@ class TestProjectLevelsDatum:
             return_value=httpx.Response(200, json={"id": 1, "name": "P", "base_map": 5})
         )
         respx.get(f"{BASE}/projects/1/terrain/").mock(return_value=httpx.Response(200, json=[]))
-        say = json.loads(await _server.get_project(project_id=1))["say_to_user"]
-        assert "ask the user" in say and "set_levels_datum" not in say
+        data = json.loads(await _server.get_project(project_id=1))
+        assert "Ask the person which datum" in data["next_step"] and "set_levels_datum" not in data["next_step"]
+        assert "set_levels_datum" not in data["say_to_user"]

@@ -1010,8 +1010,9 @@ async def get_delineation(
     parts = []
     if outcome == "error":
         sentence = job.get("error") or ("Run cancelled." if status == "cancelled" else "Nothing has run yet.")
-        parts.append(
-            f"Run did not finish: {sentence} Tell the user. delineate_catchments with this delineation_id and "
+        parts.append(f"Run did not finish: {sentence}")
+        result["next_step"] = (
+            "Tell the person the run did not finish and why. delineate_catchments with this delineation_id and "
             "run_again=True runs it again."
         )
     elif not shown:
@@ -1287,10 +1288,8 @@ async def adopt_catchments(
         result["rule"] = ADOPT_RULE
         code = reply.get("error_code")
         if code == "NOT_CONFIRMED":
-            say = (
-                f"Adoption refused: {reply.get('detail')} Ask the user to check and confirm the line in the browser "
-                "(the link), then adopt."
-            )
+            say = f"Adoption refused: {reply.get('detail')} Check and confirm the line in the browser (the link), then adopt."
+            result["next_step"] = "Ask the person to check and confirm the line in the browser (the link), then adopt."
         elif ADOPT_WORDS.get(code, code) == "ADOPTED_ALREADY":  # TASK-4587: the API's code since W12.5, or its old one
             layer = _adopted_doc(reply.get("promoted_layer"))
             result["adopted_layer"] = layer
@@ -1298,8 +1297,9 @@ async def adopt_catchments(
             say = (
                 f"Already a layer{' (' + str(layer.get('title')) + ')' if layer else ''}; the line has "
                 f"{'' if changed else 'not '}changed since. Adopting again replaces its contents and changes maps that "
-                "show it. Ask the user; call adopt_catchments with replace=true only on a yes. Nothing changed."
+                "show it. Nothing changed."
             )
+            result["next_step"] = "Ask the person; call adopt_catchments with replace=true only on a yes."
         else:
             say = result.pop("say_to_user")
         result.pop("say_to_user", None)
@@ -1487,10 +1487,8 @@ async def propose_drainage_correction(
                 "Notices, Agent. Nothing changes until you accept."
             )
     else:
-        say = (
-            f"Stored the {words} on terrain {terrain_id} (correction {proposal.get('id')}) without waiting for a person. "
-            "Tell the user."
-        )
+        say = f"Stored the {words} on terrain {terrain_id} (correction {proposal.get('id')}) without waiting for a person."
+        result["next_step"] = "Tell the person what was stored."
     summary = {"proposal_id": proposal.get("id"), "kind": kind, "status": result["status"]}
     await _hand_back(result, project_id, summary, say, **links)
     return json.dumps(result, indent=2)
