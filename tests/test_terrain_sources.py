@@ -1651,3 +1651,19 @@ def test_N1_N2_at_the_cap_the_names_are_shortened_first_never_a_caveat_a_coordin
     for caveat in ("assumed", "incomplete", "If not, I can fetch"):
         assert caveat in say, (caveat, say)
     assert say.count("<untrusted-data>") == say.count("</untrusted-data>")
+
+
+def test_N1_the_coverage_caveat_is_whole_when_14_rivers_with_an_interest_and_long_names_are_worded():
+    """TASK-4965 verifier (p9b): the body ended "... may be incomplete. The check of the..." : the optional detail (the not-counted
+    breakdown, the "These and N others" sentence) is folded first, before any caveat can be cut."""
+    f = _long_finding(14, new_ground=True, long_names=True)
+    f.update(entering_river_count=20, interest=[1, 2, 3, 4], interest_unresolved_count=5, upstream_partial_coverage_count=3,
+             unlocated_river_count=2, tiny_river_count=40)
+    say = _words(f)
+    assert len(say) <= 1300, len(say)
+    assert "The check of the terrain box may be incomplete near a coast or the edge of the published data." in say, say
+    assert "Also:" in say and "assumed" in say and "If not, I can fetch" in say
+    assert "other crossings were not counted" in say
+    for flagged in f["flagged_inflows"][:3]:
+        assert f"longitude {flagged['lon']:.4f}, latitude {flagged['lat']:.4f}" in say, say
+    assert say.count("<untrusted-data>") == say.count("</untrusted-data>")

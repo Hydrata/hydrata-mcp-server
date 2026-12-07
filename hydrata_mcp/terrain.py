@@ -1000,11 +1000,11 @@ def _catchment_words(finding, fetched: bool = False) -> str:
             text = body + offer
             if len(text) <= _LIMIT:
                 break
-        for cap in (80, 24):  # still long: shorten the river NAMES (never a caveat or the offer), then word it again at level 2
+        for cap, lvl in ((80, 2), (24, 2), (24, 3)):  # still long: shorten the river NAMES (never a caveat or the offer), then word it again at level 2
             if len(text) <= _LIMIT:
                 break
             short = _shorten_names(finding, cap)
-            body, offer = _catchment_parts(short, fetched, 2)
+            body, offer = _catchment_parts(short, fetched, lvl)
             if (
                 isinstance(short, dict)
                 and short.get("status") in ("ok", "no_reference")
@@ -1056,6 +1056,8 @@ def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[st
         ), ""
     if finding.get("status") != "ok":
         return str(finding.get("message") or ""), ""
+    compact = level >= 3  # level 3: the shortest wording, with the optional detail (the not-counted breakdown) folded into one total
+    level = min(level, 2)
     basis = finding.get("catchment_basis") or {}
     cite = f"{basis.get('source', 'HydroSHEDS')} {basis.get('version', 'v1')}, {basis.get('grade', 'screening')} grade"
     counted = _counted_rivers(finding)
@@ -1216,11 +1218,15 @@ def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[st
     inflow_words = [w for w in inflow_words if w]
     words += "".join(f" {w}" for w in inflow_words)
     if inflow_words and level == 2:
-        words += (
-            f" {('These and ' + str(rest) + ' ' + _pl(rest, 'other', 'others') + ' are') if rest and len(inflow_words) > 1 else ('It and ' + str(rest) + ' ' + _pl(rest, 'other is', 'others are') if rest else ('These are' if len(inflow_words) > 1 else 'It is'))} too large to "
-            f"extend to: put an inflow at "
-            f"{'each crossing' if rest or len(inflow_words) > 1 else 'its crossing'}."
-        )
+        if compact:
+            lead, verb = (f"These and {rest} more", "are") if rest else (("These", "are") if len(inflow_words) > 1 else ("It", "is"))
+            words += f" {lead} {verb} too large to extend to: put an inflow at each."
+        else:
+            words += (
+                f" {('These and ' + str(rest) + ' ' + _pl(rest, 'other', 'others') + ' are') if rest and len(inflow_words) > 1 else ('It and ' + str(rest) + ' ' + _pl(rest, 'other is', 'others are') if rest else ('These are' if len(inflow_words) > 1 else 'It is'))} too large to "
+                f"extend to: put an inflow at "
+                f"{'each crossing' if rest or len(inflow_words) > 1 else 'its crossing'}."
+            )
     elif inflow_words and (level or rest):
         words += (
             f" {'These are' if len(inflow_words) > 1 else 'This is'} too large to extend the terrain to: model part of the "
@@ -1256,7 +1262,10 @@ def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[st
                 f"{'' if level == 2 else 'that '}could not be followed to {drew}"
                 + ("" if level == 2 else f" (not known whether {_pl(n_unresolved, 'it flows', 'they flow')} to it)")
             )
-        words += f" Entering {box_label} and not counted: {_join_and(bits)}."
+        if compact:
+            words += f" {n_tiny + n_down + n_margin + n_unresolved} other crossings were not counted."
+        else:
+            words += f" Entering {box_label} and not counted: {_join_and(bits)}."
     else:
         if n_tiny:
             words += (
