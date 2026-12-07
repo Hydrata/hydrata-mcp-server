@@ -499,6 +499,20 @@ async def test_extend_terrain_a_failed_job_relays_the_reason_and_does_not_retry_
 
 
 @respx.mock
+async def test_extend_terrain_a_job_a_person_took_over_asks_the_person_to_run_the_line_and_says_so_plainly(_server):
+    """TASK-4972/5047: AGENT_KEY_SCOPE on the failed job is not 'start again': the person runs the line on the new terrain."""
+    _base_map()
+    text = "The larger terrain is ready and is in the project, but a person has taken over the line since."
+    job = {**JOB_FETCHING, "state": "failed", "live": False, "failure": {"code": "AGENT_KEY_SCOPE", "sentence": text}, "summary": text}
+    respx.get(JOB).mock(return_value=httpx.Response(200, json=job))
+    data = _tool_json(
+        await _call_as_caller(_server, "get_terrain_extension", {"project_id": 42, "extension_id": 9, "timeout_seconds": 0})
+    )
+    assert data["outcome"] == "failed" and text in _say(data)
+    assert "Ask the person to run the line" in data["next_step"] and "do not run it yourself" in data["next_step"]
+
+
+@respx.mock
 async def test_extend_terrain_without_an_id_reads_the_live_job_else_the_latest_else_says_none(_server):
     _base_map()
     respx.get(ROOT).mock(

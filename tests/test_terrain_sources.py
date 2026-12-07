@@ -1539,7 +1539,7 @@ RAW_DETAIL = "Agent: reach_id 5 is not in entering_rivers; Choose another and ca
         (400, "NOT_AN_INFLOW", "doesn't need an external catchment"),
         (400, "NO_SUCH_CROSSING", "couldn't find a river crossing"),
         (400, "AMBIGUOUS_CROSSING", "crosses the edge of your terrain more than once"),
-        (400, "TERRAIN_BOX_UNKNOWN", "doesn't know the edges of your terrain"),
+        (400, "TERRAIN_BOX_UNKNOWN", "can't tell where the edges of that terrain are"),
         (409, "ALREADY_PROPOSED", "waiting for you or already accepted"),
         (400, "NO_NEW_GROUND", "doesn't add any ground"),
         (403, None, "You need Editor rights on this project"),

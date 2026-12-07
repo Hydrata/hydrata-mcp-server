@@ -1158,7 +1158,7 @@ def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[st
         words += (
             f" {'It and ' + str(rest) + ' ' + _pl(rest, 'other is', 'others are') if rest else 'It is'} too large to "
             f"extend to: put an inflow at "
-            f"{'each crossing (see the flagged inflows)' if rest else 'its crossing'}."
+            f"{'each crossing (the rivers are named above)' if rest else 'its crossing'}."
         )
     elif inflow_words and (level or rest):
         words += (
@@ -1166,15 +1166,14 @@ def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[st
             f"catchment, with an inflow at {'each' if len(inflow_words) > 1 else 'its'} crossing"
         )
         words += (
-            f", and at the {rest} other {_pl(rest, 'river', 'rivers')} too large to extend to (the flagged inflows list has "
-            f"{_pl(rest, 'it', 'them')})."
+            f", and at the {rest} other {_pl(rest, 'river', 'rivers')} too large to extend to (not named here, to keep this short)."
             if rest
             else "."
         )
     elif rest:
         words += (
-            f" {rest} more {_pl(rest, 'river is', 'rivers are')} also too large to extend the terrain to (the flagged inflows "
-            f"list has {_pl(rest, 'it', 'them')}): model part of the catchment, with an inflow at each crossing."
+            f" {rest} more {_pl(rest, 'river is', 'rivers are')} also too large to extend the terrain to (not named here, to "
+            f"keep this short): model part of the catchment, with an inflow at each crossing."
         )
     n_roll = sum(1 for n in (n_tiny, n_down, n_margin, n_unresolved) if n)
     if level and (n_tiny + n_down + n_margin + n_unresolved) > 1 and n_roll > 1:
@@ -2564,7 +2563,14 @@ async def get_terrain_extension(
     elif outcome == "failed":
         failure = doc.get("failure") if isinstance(doc.get("failure"), dict) else {}
         say = f"{_sentence(failure.get('sentence') or doc.get('summary')) or 'The extension failed.'} Nothing more will happen unless you ask me to start it again."
-        result["next_step"] = "Tell the person what failed; start again only if they ask."
+        if failure.get("code") == "AGENT_KEY_SCOPE":
+            # the larger terrain was made, but a person has since taken over the line: only a person may run it on that terrain
+            result["next_step"] = (
+                "The larger terrain is in the project but the line was not run on it. Ask the person to run the line on the new "
+                "terrain in the map; do not run it yourself."
+            )
+        else:
+            result["next_step"] = "Tell the person what failed; start again only if they ask."
     elif outcome == "cancelled":
         say = _sentence(doc.get("summary")) or "The extension was cancelled."
     else:
@@ -2677,7 +2683,7 @@ async def propose_external_catchment(
         raise ToolError(f"Hydrata API returned {status} for POST external-catchments: {str(body)[:300]}")
     if status < 400:
         river = reply.get("river") if isinstance(reply.get("river"), dict) else {}
-        name = river.get("name") or "the river"
+        name = _data(river.get("name")) or "the river"
         area = _num(reply.get("area_km2"))
         source = reply.get("source") if isinstance(reply.get("source"), dict) else {}
         cite = f"{source.get('name', 'HydroSHEDS')} {source.get('version', 'v1')} ({source.get('grade', 'screening')} grade)"
@@ -2733,7 +2739,7 @@ async def propose_external_catchment(
         )
         result["next_step"] = _pick
     elif code == "TERRAIN_BOX_UNKNOWN":
-        words = "Hydrata doesn't know the edges of your terrain yet, so nothing was proposed."
+        words = "I can't tell where the edges of that terrain are yet, so nothing was proposed. It may still be loading."
         result["next_step"] = "Wait until the terrain is ready, then try again; tell the person what happened."
     elif code == "NO_NEW_GROUND":
         words = "That river doesn't add any ground beyond your terrain, so nothing was proposed."
