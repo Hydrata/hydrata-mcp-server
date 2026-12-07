@@ -398,7 +398,8 @@ async def test_a_second_line_refused_one_line_per_project_asks_the_person_to_tur
     data = _tool_json(await _call_as_caller(_server, "delineate_catchments", NEW_ARGS))
     assert data["outcome"] == "refused" and data["http_status"] == 409 and data["error_code"] == "ONE_LINE_PER_PROJECT"
     assert sentence in data["say_to_user"]
-    assert 'turn "More than one line" on in the browser' in data["say_to_user"]
+    assert 'Turn on "More than one line" in the project settings' in data["say_to_user"]
+    assert "ask the user" not in data["say_to_user"].lower() and 'turn "More than one line" on' in data["next_step"]
     assert "confirmed delineation" not in data["say_to_user"]
 
 
@@ -444,7 +445,8 @@ async def test_delineate_with_an_id_of_a_delineation_a_person_made_passes_on_the
         )
     )
     assert data["outcome"] == "refused" and data["http_status"] == 403 and data["error_code"] == "AGENT_KEY_SCOPE"
-    assert detail in data["say_to_user"] and "ask the user" in data["say_to_user"].lower()
+    assert detail in data["say_to_user"] and "ask the user" not in data["say_to_user"].lower()
+    assert "ask the person to change it in the browser" in data["next_step"]
 
 
 @respx.mock
@@ -561,7 +563,8 @@ async def test_a_refused_run_on_a_confirmed_line_carries_the_same_sentence_for_t
     )
     assert data["outcome"] == "refused" and data["confirmed"] is True
     say = data["say_to_user"]
-    assert detail in say and "ask the user" in say.lower() and say.endswith(CONFIRMED_LAPSES)
+    assert detail in say and "ask the user" not in say.lower() and say.endswith(CONFIRMED_LAPSES)
+    assert "ask the person to change it in the browser" in data["next_step"]
 
 
 @respx.mock

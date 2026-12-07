@@ -541,24 +541,32 @@ def _estimate_words(estimate: dict) -> str:
     return "Estimate (a range). " + " ".join(out)
 
 
-# What to ask the person after a refusal: by default, to change a person's or a confirmed delineation in the browser.
+# After a refusal: what the person can do (second person, in say_to_user) and what the agent does about it (next_step).
 # TASK-4730: a second line on a project with "More than one line" off is not about any delineation; the person turns the
 # switch on (an agent may not: only a person changes the project's lines).
-NEXT_STEP = {
-    "ONE_LINE_PER_PROJECT": 'Ask the user to turn "More than one line" on in the browser (Catchments) if they want another line.',
+PERSON_STEP = {
+    "ONE_LINE_PER_PROJECT": 'Turn on "More than one line" in the project settings (Catchments) if you want another line, then ask me again.',
 }
-DEFAULT_NEXT_STEP = "For a person's or a confirmed delineation, ask the user to change it in the browser."
+DEFAULT_PERSON_STEP = (
+    "If you want it changed, change it in the browser: a line a person made or confirmed is theirs to change."
+)
+NEXT_STEP = {
+    "ONE_LINE_PER_PROJECT": 'Ask the person to turn "More than one line" on in the browser (Catchments) if they want another line.',
+}
+DEFAULT_NEXT_STEP = "For a person's or a confirmed delineation, ask the person to change it in the browser."
 
 
 def _refused(body, status: int, what: str) -> dict:
     reply = body if isinstance(body, dict) else {"response": body}
     sentence = _with_fix(reply) or reply.get("error") or reply.get("error_code") or f"HTTP {status}"
+    code = reply.get("error_code")
     out = {
         "outcome": "refused",
         "http_status": status,
-        "error_code": reply.get("error_code"),
+        "error_code": code,
         "hydrata_reply": reply,
-        "say_to_user": f"Refused {what}: {sentence} Nothing changed. {NEXT_STEP.get(reply.get('error_code'), DEFAULT_NEXT_STEP)}",
+        "say_to_user": f"Refused {what}: {sentence} Nothing changed. {PERSON_STEP.get(code, DEFAULT_PERSON_STEP)}",
+        "next_step": NEXT_STEP.get(code, DEFAULT_NEXT_STEP),
     }
     return out
 
