@@ -922,13 +922,13 @@ def _inflow_words(x: dict, interest: bool, box_label: str) -> str:
     return f"{subject}{drains} model part of the catchment, with an inflow at that crossing."
 
 
-def _inflow_short(x: dict, box_label: str = "the box", coords: bool = True) -> str:
+def _inflow_short(x: dict, box_label: str = "the box", coords: bool = True, name: bool = True) -> str:
     """A flagged inflow in a few words (used when the message is long: the 3 largest are named, the rest counted)."""
     lon, lat = _num(x.get("lon")), _num(x.get("lat"))
     if lon is None or lat is None:
         return ""
     km2, size, differs = _new_and_size(x)
-    name = _name_of(x) or "A river"
+    name = (_name_of(x) if name else None) or "A river"
     where = f" at longitude {lon:.4f}, latitude {lat:.4f}" if coords else ""
     if differs:
         return (
@@ -1159,19 +1159,25 @@ def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[st
             pass  # said once, with the other data caveats
         else:
             words += f" Named on OpenStreetMap: {_join_and(shown)} (direction not yet verified)."
-    named = inflows[:1] if level == 2 else inflows[:3]
+    named = inflows[:3]  # TASK-4965 (P9): the three largest are named WITH their crossing at every level, the shortest included
     rest = len(inflows) - len(named)
     if level == 0:
         inflow_words = [_inflow_words(x, interest, box_label) for x in named]
     else:
-        inflow_words = [_inflow_short(x, box_label, coords=True) for x in named]
+        # the shortest level keeps the coordinates of all three; only the first keeps its river name (the others are "A river")
+        inflow_words = [_inflow_short(x, box_label, coords=True, name=(level < 2 or i == 0)) for i, x in enumerate(named)]
+        if level == 2:  # the shortest: after the first, "Another: about N km² at longitude .., latitude .." (the figure and the crossing)
+            inflow_words = [
+                w if i == 0 or " drains about " not in w else "Another: about " + w.split(" drains about ", 1)[1]
+                for i, w in enumerate(inflow_words)
+            ]
     inflow_words = [w for w in inflow_words if w]
     words += "".join(f" {w}" for w in inflow_words)
     if inflow_words and level == 2:
         words += (
-            f" {'It and ' + str(rest) + ' ' + _pl(rest, 'other is', 'others are') if rest else 'It is'} too large to "
+            f" {('These and ' + str(rest) + ' ' + _pl(rest, 'other', 'others') + ' are') if rest and len(inflow_words) > 1 else ('It and ' + str(rest) + ' ' + _pl(rest, 'other is', 'others are') if rest else ('These are' if len(inflow_words) > 1 else 'It is'))} too large to "
             f"extend to: put an inflow at "
-            f"{'each crossing (the rivers are named above)' if rest else 'its crossing'}."
+            f"{'each crossing' if rest or len(inflow_words) > 1 else 'its crossing'}."
         )
     elif inflow_words and (level or rest):
         words += (
@@ -1205,8 +1211,8 @@ def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[st
         if n_unresolved:
             bits.append(
                 f"{n_unresolved if level == 2 else _plural_words(n_unresolved, 'river', 'rivers')} "
-                f"{'' if level == 2 else 'that '}could not be followed to {drew} (not known whether "
-                f"{_pl(n_unresolved, 'it flows', 'they flow')} to it)"
+                f"{'' if level == 2 else 'that '}could not be followed to {drew}"
+                + ("" if level == 2 else f" (not known whether {_pl(n_unresolved, 'it flows', 'they flow')} to it)")
             )
         words += f" Entering {box_label} and not counted: {_join_and(bits)}."
     else:

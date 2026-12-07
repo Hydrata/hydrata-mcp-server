@@ -1192,9 +1192,28 @@ def _many_inflows(n, interest=False):
 def test_D6_a_long_message_names_the_three_largest_and_counts_the_rest_under_1300(interest):
     say = _words(_many_inflows(14, interest))
     assert len(say) <= 1300, len(say)  # the offer sentence is inside the limit
-    assert "the 11 other rivers" in say or "It and 13 others" in say  # the rest are counted, not named
+    assert "the 11 other rivers" in say or "These and 11 others" in say  # the rest are counted, not named
     assert "may be incomplete near a coast" in say  # the caveat is kept
     assert say.count("River number") <= 3 + 3  # at most 3 flagged inflows (plus the OSM names)
+
+
+@pytest.mark.parametrize("n", [2, 3, 4, 14])
+def test_P9_the_shortest_wording_still_gives_the_coordinates_of_the_three_largest_flagged_inflows(n):
+    """TASK-4965 (P9 of the catchment harness): at the shortest level (the message was over the limit twice) only the largest flagged
+    inflow was named, the others "named above" without coordinates. The largest three are named WITH where they cross at every level."""
+    f = _many_inflows(n)
+    f["inflow_area_km2"] = 557737.0
+    f["message"] = "x"
+    # long enough to need the shortest level: many listed-and-not-counted rivers, a suggested box and a caveat
+    f.update(tiny_river_count=2, margin_river_count=3, downstream_river_count=4, direction_assumed_count=2,
+             suggested_box=[125.0, -19.0, 128.0, -17.0], suggested_box_area_km2=31308.0,
+             suggested_box_limits={"state": "ok"})
+    say = _words(f)
+    assert len(say) <= 1300, len(say)
+    for flagged in f["flagged_inflows"][:3]:
+        assert f"longitude {flagged['lon']:.4f}, latitude {flagged['lat']:.4f}" in say, say
+    if n > 3:
+        assert f"{n - 3} other" in say
 
 
 def test_D6_with_an_interest_every_sentence_names_its_box_and_there_is_one_caveat():
