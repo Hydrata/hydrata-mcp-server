@@ -72,7 +72,17 @@ def _with_fix(doc) -> str | None:
     if not isinstance(sentence, str) or not sentence:
         return None
     fix = doc.get("fix_sentence")
-    return f"{sentence} {fix}" if isinstance(fix, str) and fix else sentence
+    words = f"{sentence} {fix}" if isinstance(fix, str) and fix else sentence
+    if doc.get("hydrosheds_check") == "unfinished":
+        words = f"{words} {HYDROSHEDS_UNFINISHED_WORDS}"
+    return words
+
+
+# TASK-5047 (#5142 b): the catchment facts hit their deadline before the river reads finished (the warning carries
+# hydrosheds_check: "unfinished"). Words for the person; the retry is the agent's next_step.
+HYDROSHEDS_UNFINISHED_WORDS = (
+    "The HydroSHEDS check of rivers entering this catchment did not finish, so rivers entering it may be missing."
+)
 
 
 # ---------------------------------------------------------------------------
@@ -541,24 +551,32 @@ def _estimate_words(estimate: dict) -> str:
     return "Estimate (a range). " + " ".join(out)
 
 
-# What to ask the person after a refusal: by default, to change a person's or a confirmed delineation in the browser.
+# After a refusal: what the person can do (second person, in say_to_user) and what the agent does about it (next_step).
 # TASK-4730: a second line on a project with "More than one line" off is not about any delineation; the person turns the
 # switch on (an agent may not: only a person changes the project's lines).
-NEXT_STEP = {
-    "ONE_LINE_PER_PROJECT": 'Ask the user to turn "More than one line" on in the browser (Catchments) if they want another line.',
+PERSON_STEP = {
+    "ONE_LINE_PER_PROJECT": 'Turn on "More than one line" in the project settings (Catchments) if you want another line, then ask me again.',
 }
-DEFAULT_NEXT_STEP = "For a person's or a confirmed delineation, ask the user to change it in the browser."
+DEFAULT_PERSON_STEP = (
+    "If you want it changed, change it in the browser: a line a person made or confirmed is theirs to change."
+)
+NEXT_STEP = {
+    "ONE_LINE_PER_PROJECT": 'Ask the person to turn "More than one line" on in the browser (Catchments) if they want another line.',
+}
+DEFAULT_NEXT_STEP = "For a person's or a confirmed delineation, ask the person to change it in the browser."
 
 
 def _refused(body, status: int, what: str) -> dict:
     reply = body if isinstance(body, dict) else {"response": body}
     sentence = _with_fix(reply) or reply.get("error") or reply.get("error_code") or f"HTTP {status}"
+    code = reply.get("error_code")
     out = {
         "outcome": "refused",
         "http_status": status,
-        "error_code": reply.get("error_code"),
+        "error_code": code,
         "hydrata_reply": reply,
-        "say_to_user": f"Refused {what}: {sentence} Nothing changed. {NEXT_STEP.get(reply.get('error_code'), DEFAULT_NEXT_STEP)}",
+        "say_to_user": f"Refused {what}: {sentence} Nothing changed. {PERSON_STEP.get(code, DEFAULT_PERSON_STEP)}",
+        "next_step": NEXT_STEP.get(code, DEFAULT_NEXT_STEP),
     }
     return out
 
@@ -921,6 +939,29 @@ async def _change(
 # ---------------------------------------------------------------------------
 # Tool 2: get_delineation
 # ---------------------------------------------------------------------------
+PARTIAL_CODES = ("catchment_partial", "catchment_cut_by_terrain_edge")
+
+
+def _partial_catchment_step(result: dict, project_id, delineation_id) -> str:
+    """TASK-4908 / TASK-4876: what the agent does when a line's catchment is partial, in the operator's order. Never an
+    acknowledgement: no tool records 'model part of the catchment' (a person does, with a reason, in the Scenario panel)."""
+    warnings = result.get("warnings") if isinstance(result.get("warnings"), list) else []
+    if not any(isinstance(w, dict) and w.get("code") in PARTIAL_CODES for w in warnings):
+        return ""
+    return (
+        "The terrain does not hold the whole catchment. Tell the person which ground is left out. Ask for their own terrain "
+        "that covers it first; if they have none, call "
+        f"extend_terrain_to_catchment(project_id={project_id}, delineation_id={delineation_id}) for the estimate and start it "
+        "only after they say yes; for a river too large to extend to, call propose_external_catchment. Do not use the partial "
+        "catchment as the model boundary, and do not tell the person the rest can be left out: only a person does that."
+    )
+
+
+def _hydrosheds_unfinished(result: dict) -> bool:
+    warnings = result.get("warnings") if isinstance(result.get("warnings"), list) else []
+    return any(isinstance(w, dict) and w.get("hydrosheds_check") == "unfinished" for w in warnings)
+
+
 @_tool("get_delineation")
 async def get_delineation(
     project_id: Annotated[int, "The project ID"],
@@ -992,8 +1033,9 @@ async def get_delineation(
     parts = []
     if outcome == "error":
         sentence = job.get("error") or ("Run cancelled." if status == "cancelled" else "Nothing has run yet.")
-        parts.append(
-            f"Run did not finish: {sentence} Tell the user. delineate_catchments with this delineation_id and "
+        parts.append(f"Run did not finish: {sentence}")
+        result["next_step"] = (
+            "Tell the person the run did not finish and why. delineate_catchments with this delineation_id and "
             "run_again=True runs it again."
         )
     elif not shown:
@@ -1043,6 +1085,15 @@ async def get_delineation(
         if cap_spent and timed_out:
             result["token_refresh_pending"] = True
             result["next_step"] = TOKEN_REFRESH_NEXT_STEP.format(tool="get_delineation")
+    partial = _partial_catchment_step(result, project_id, delineation_id)
+    if _hydrosheds_unfinished(result):
+        retry = (
+            "The HydroSHEDS check did not finish: tell the person rivers entering may be missing, and retry it with "
+            f"delineate_catchments(project_id={project_id}, delineation_id={delineation_id}, run_again=True) only if they say yes."
+        )
+        partial = f"{partial} {retry}" if partial else retry
+    if partial:
+        result["next_step"] = f"{result['next_step']} {partial}" if result.get("next_step") else partial
     summary = {
         "delineation_id": delineation_id,
         "phase": phase,
@@ -1266,10 +1317,8 @@ async def adopt_catchments(
         result["rule"] = ADOPT_RULE
         code = reply.get("error_code")
         if code == "NOT_CONFIRMED":
-            say = (
-                f"Adoption refused: {reply.get('detail')} Ask the user to check and confirm the line in the browser "
-                "(the link), then adopt."
-            )
+            say = f"Adoption refused: {reply.get('detail')} Check and confirm the line in the browser (the link), then adopt."
+            result["next_step"] = "Ask the person to check and confirm the line in the browser (the link), then adopt."
         elif ADOPT_WORDS.get(code, code) == "ADOPTED_ALREADY":  # TASK-4587: the API's code since W12.5, or its old one
             layer = _adopted_doc(reply.get("promoted_layer"))
             result["adopted_layer"] = layer
@@ -1277,8 +1326,9 @@ async def adopt_catchments(
             say = (
                 f"Already a layer{' (' + str(layer.get('title')) + ')' if layer else ''}; the line has "
                 f"{'' if changed else 'not '}changed since. Adopting again replaces its contents and changes maps that "
-                "show it. Ask the user; call adopt_catchments with replace=true only on a yes. Nothing changed."
+                "show it. Nothing changed."
             )
+            result["next_step"] = "Ask the person; call adopt_catchments with replace=true only on a yes."
         else:
             say = result.pop("say_to_user")
         result.pop("say_to_user", None)
@@ -1466,10 +1516,8 @@ async def propose_drainage_correction(
                 "Notices, Agent. Nothing changes until you accept."
             )
     else:
-        say = (
-            f"Stored the {words} on terrain {terrain_id} (correction {proposal.get('id')}) without waiting for a person. "
-            "Tell the user."
-        )
+        say = f"Stored the {words} on terrain {terrain_id} (correction {proposal.get('id')}) without waiting for a person."
+        result["next_step"] = "Tell the person what was stored."
     summary = {"proposal_id": proposal.get("id"), "kind": kind, "status": result["status"]}
     await _hand_back(result, project_id, summary, say, **links)
     return json.dumps(result, indent=2)

@@ -226,7 +226,7 @@
       "readOnlyHint": false,
       "title": "Build a scenario's mesh and package"
     },
-    "description": "Build a scenario's package (mesh + inputs) after showing what it will cost, and poll until built.\n\nNeeds a launch-level agent key (a build can start AWS Batch); a read or\ndraft key gets 403 AGENT_LEVEL_INSUFFICIENT — the user creates a launch key\non the site's Agents page (/agents/).\n\nOrder of operations, so the number is shown before anything is spent:\n\n1. GET the scenario detail. A record with no `boundary`/`computed_status`\n   keys is a non-member's read of a public project → refused: a build\n   needs the EDITOR role.\n2. Re-call checks on `latest_run` (a re-POST is NOT deduplicated after\n   `built`/`complete` — it would dispatch a duplicate build): no run →\n   proceed; run `created`/`building` → resume polling, no POST; run\n   `built`/`queued`/`computing`/`processing`/`complete` with\n   `latest_run_is_valid` not false → return that state, no POST unless\n   rebuild=true; run `error`/`cancelled`, or `latest_run_is_valid` false\n   (the scenario was edited since the build) → proceed.\n3. Spend gates, each a refusal with `outcome: \"refused\"` and no POST: the\n   scenario has no boundary or its boundary row has no features (the\n   server would admit the build and fail it in make_package); the\n   estimate is None (resolution is 0/unset); the estimate is above\n   100,000 triangles and confirm is not true — the refusal carries\n   `mesh_triangle_count_estimate` and `quote_estimate` (the ONE pre-build price,\n   labelled an estimate) and a `say_to_user` asking the person's yes: relay the\n   number and the price and get the user's yes before confirm=true. confirm=true\n   is a rule for you, not something the user does; never pass it on your own say-so. An estimate of 0 over a\n   boundary WITH features is buildable and is reported, not refused.\n4. POST /projects/<id>/scenarios/<pk>/build/. Every 4xx comes back\n   verbatim as a normal result with `http_status`: 422 MESH_TOO_LARGE\n   (`error_code`, `estimate`, `ceiling`, `detail` — the server's hard\n   ceiling; coarsen `resolution` or shrink the boundary; no run was\n   created), 409 COMPUTE_TARGET_UNAVAILABLE, 400/403/404. 409\n   UNREVIEWED_INPUTS (inputs you wrote that the user has not reviewed)\n   answers `outcome` `unreviewed_inputs` with the `unreviewed_inputs` list and a\n   `ui_url` to the scenario's review screen: give the user the link, poll\n   get_scenario until its `unreviewed_inputs` is empty, then build again. A 409 WITHOUT\n   an error_code is the dedup body ({status, run_id, detail}: a build is\n   already in flight) — the tool resumes polling that run.\n5. On 202 poll the detail's `computed_status` (created → building →\n   built | error), bounded by timeout_seconds.\n\nReturns a COMPACT state, never the whole detail: `outcome` (built, error,\ncancelled, complete/queued/computing/processing for a run past the build,\ntimed_out, or refused), `computed_status`, `mesh_triangle_count_estimate`,\n`posted`, the POST's `build` body + `http_status` when one was made, and\nthe latest run's `run_id`, `run_status`, `error_message`, `user_message`,\n`mesh_triangle_count`. `timed_out` is normal (make_package re-downloads\nthe terrain from S3 every build; minutes): call again with the same\narguments — step 2 resumes polling the same run, it never POSTs twice —\nor cancel_run(run_id) if the run is stuck in `created` with no worker.\n`error` is terminal: `error_message` says why (fix the inputs, then call\nagain — an errored latest run is rebuilt).\n\nUnits: `resolution` — on the SCENARIO and on every MeshRegion FEATURE — is\na LENGTH in metres; ANUGA maximum_triangle_area = resolution²/2 (FloatField\ndefault 100, not nullable; 0 makes the estimate None), and the estimate\nprices both the same way. The smallest value becomes the raster\ncell size. A MeshRegion feature must carry `resolution_units = m` (features\ndrawn in the map are marked automatically); an unmarked one makes the build\nanswer 422 MESH_REGION_UNITS_UNMARKED, naming the conversion an operator runs.",
+    "description": "Build a scenario's package (mesh + inputs) after showing what it will cost, and poll until built.\n\nNeeds a launch-level agent key (a build can start AWS Batch); a read or\ndraft key gets 403 AGENT_LEVEL_INSUFFICIENT — the user creates a launch key\non the site's Agents page (/agents/).\n\nOrder of operations, so the number is shown before anything is spent:\n\n1. GET the scenario detail. A record with no `boundary`/`computed_status`\n   keys is a non-member's read of a public project → refused: a build\n   needs the EDITOR role.\n2. Re-call checks on `latest_run` (a re-POST is NOT deduplicated after\n   `built`/`complete` — it would dispatch a duplicate build): no run →\n   proceed; run `created`/`building` → resume polling, no POST; run\n   `built`/`queued`/`computing`/`processing`/`complete` with\n   `latest_run_is_valid` not false → return that state, no POST unless\n   rebuild=true; run `error`/`cancelled`, or `latest_run_is_valid` false\n   (the scenario was edited since the build) → proceed.\n3. Spend gates, each a refusal with `outcome: \"refused\"` and no POST: the\n   scenario has no boundary or its boundary row has no features (the\n   server would admit the build and fail it in make_package); the\n   estimate is None (resolution is 0/unset); the estimate is above\n   100,000 triangles and confirm is not true — the refusal carries\n   `mesh_triangle_count_estimate` and `quote_estimate` (the ONE pre-build price,\n   labelled an estimate) and a `say_to_user` asking the person's yes: relay the\n   number and the price and get the user's yes before confirm=true. confirm=true\n   is a rule for you, not something the user does; never pass it on your own say-so. An estimate of 0 over a\n   boundary WITH features is buildable and is reported, not refused.\n4. POST /projects/<id>/scenarios/<pk>/build/. Every 4xx comes back\n   verbatim as a normal result with `http_status`: 422 MESH_TOO_LARGE\n   (`error_code`, `estimate`, `ceiling`, `detail` — the server's hard\n   ceiling; coarsen `resolution` or shrink the boundary; no run was\n   created), 409 COMPUTE_TARGET_UNAVAILABLE, 400/403/404. 409\n   UNREVIEWED_INPUTS (inputs you wrote that the user has not reviewed)\n   answers `outcome` `unreviewed_inputs` with the `unreviewed_inputs` list and a\n   `ui_url` to the scenario's review screen: give the user the link, poll\n   get_scenario until its `unreviewed_inputs` is empty, then build again. 409\n   ENTERING_RIVER_NO_INFLOW (a mapped river enters across the model boundary\n   with no inflow near the crossing) answers `outcome` `entering_river_no_inflow`\n   with `entering_rivers`, the crossings and three `fixes` in order (own data,\n   extend the terrain to the catchment, an external catchment): ask the user\n   whether to add an inflow at each crossing or to record 'model part of the\n   catchment' (only a person can, with a reason, in the Scenario panel behind\n   `ui_url`); do not build again in a loop. A 202 may carry `catchment_check`\n   (`checked`, or `unavailable` with a reason: the build was not held on it).\n   A 409 WITHOUT\n   an error_code is the dedup body ({status, run_id, detail}: a build is\n   already in flight) — the tool resumes polling that run.\n5. On 202 poll the detail's `computed_status` (created → building →\n   built | error), bounded by timeout_seconds.\n\nReturns a COMPACT state, never the whole detail: `outcome` (built, error,\ncancelled, complete/queued/computing/processing for a run past the build,\ntimed_out, or refused), `computed_status`, `mesh_triangle_count_estimate`,\n`posted`, the POST's `build` body + `http_status` when one was made, and\nthe latest run's `run_id`, `run_status`, `error_message`, `user_message`,\n`mesh_triangle_count`. `timed_out` is normal (make_package re-downloads\nthe terrain from S3 every build; minutes): call again with the same\narguments — step 2 resumes polling the same run, it never POSTs twice —\nor cancel_run(run_id) if the run is stuck in `created` with no worker.\n`error` is terminal: `error_message` says why (fix the inputs, then call\nagain — an errored latest run is rebuilt).\n\nUnits: `resolution` — on the SCENARIO and on every MeshRegion FEATURE — is\na LENGTH in metres; ANUGA maximum_triangle_area = resolution²/2 (FloatField\ndefault 100, not nullable; 0 makes the estimate None), and the estimate\nprices both the same way. The smallest value becomes the raster\ncell size. A MeshRegion feature must carry `resolution_units = m` (features\ndrawn in the map are marked automatically); an unmarked one makes the build\nanswer 422 MESH_REGION_UNITS_UNMARKED, naming the conversion an operator runs.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -292,6 +292,36 @@
     },
     "name": "cancel_run",
     "title": "Cancel a run"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Cancel an extension of the terrain"
+    },
+    "description": "Stop an extension of the terrain that is still running. Only a job an agent started: a person's is theirs to cancel.\n\nThe old terrain, the line's earlier result and anything already carried stay as they are; a larger terrain still being\nfetched is removed (the reply says so), and one already fetched stays in the project as an ordinary terrain. A job that\nalready finished cannot be cancelled: the reply says so.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "extension_id": {
+          "description": "`extension_id` from extend_terrain_to_catchment",
+          "type": "integer"
+        },
+        "project_id": {
+          "description": "The project ID (Contributor rights)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id",
+        "extension_id"
+      ],
+      "type": "object"
+    },
+    "name": "cancel_terrain_extension",
+    "title": "Cancel an extension of the terrain"
   },
   {
     "annotations": {
@@ -739,7 +769,7 @@
       "readOnlyHint": false,
       "title": "Fetch terrain from a Hydrata source"
     },
-    "description": "Have Hydrata fetch a terrain from one of its own sources, then wait for the import (like get_terrain).\n\nNever fetch terrain from outside Hydrata where a Hydrata source covers the site;\nif none does, the person uploads their own DEM in the project map.\n\nUse a `key` from list_terrain_sources. Hydrata fetches, reprojects and publishes the\nDEM and seeds the project's default input rows; the DEM's datum is stamped by the source.\nThe result is get_terrain's envelope (`outcome` ready | error | timed_out, `terrain`,\n`polls`) plus `terrain_source`: the source's `key`, `name`, `resolution_m`, `licence`,\n`credit` and `vertical_datum`. `timed_out` is normal for a large area: keep calling\nget_terrain(project_id, terrain_id). A refusal (the box is over the source's size cap,\nthe source has no data there, an unknown source) comes back as `outcome: refused`\nwith the reason in `say_to_user` and nothing is created.",
+    "description": "Have Hydrata fetch a terrain from one of its own sources, then wait for the import (like get_terrain).\n\nNever fetch terrain from outside Hydrata where a Hydrata source covers the site;\nif none does, the person uploads their own DEM in the project map.\n\nUse a `key` from list_terrain_sources. Hydrata fetches, reprojects and publishes the\nDEM and seeds the project's default input rows; the DEM's datum is stamped by the source.\nThe result is get_terrain's envelope (`outcome` ready | error | timed_out, `terrain`,\n`polls`) plus `terrain_source`: the source's `key`, `name`, `resolution_m`, `licence`,\n`credit` and `vertical_datum`. `timed_out` is normal for a large area: keep calling\nget_terrain(project_id, terrain_id). `catchment_finding` is the same finding as list_terrain_sources gives\nfor the box (it never blocks the fetch; it is fetched from its own endpoint while the import runs). When the box is\na SUGGESTED (larger) box from a finding, pass the box you were FIRST asked about as `interest`: the finding is\njudged for that area. A refusal (the box is over the source's size cap,\nthe source has no data there, an unknown source) comes back as `outcome: refused`\nwith the reason in `say_to_user` and nothing is created.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -749,6 +779,21 @@
             "type": "number"
           },
           "type": "array"
+        },
+        "interest": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "OPTIONAL. The box the user FIRST asked about, [min_lon, min_lat, max_lon, max_lat], inside `bbox`. Leave it out the first time. When you fetch a SUGGESTED (larger) box from a catchment finding, pass the suggested box as `bbox` and the box you were first asked about as `interest`: the check is then judged for that area, so rivers that enter the larger box but do not flow to it are not counted."
         },
         "levels_datum": {
           "description": "REQUIRED. The datum the PERSON'S levels (study, survey, tailwater) are on: `AHD`, `NAVD88`, `Ordnance Datum Newlyn`, or an EPSG vertical code such as `EPSG:5711`. Ask the user; never guess. Recorded on the project, NOT as the terrain's own datum.",
@@ -1400,6 +1445,75 @@
     },
     "name": "edit_sub_catchments",
     "title": "Divide, merge or move sub-catchments by hand"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Extend the terrain to the catchment (estimate first)"
+    },
+    "description": "Extend a terrain that covers only part of its catchment, then run the same line again on the larger ground.\n\nUse it when a line's result carries a partial-catchment warning (or the catchment check says the terrain stops short):\nextend the terrain BEFORE you use a partial catchment as the model boundary, or tell the person what ground is left out.\nThe first call (start false) fetches nothing: it returns the estimate (area, source or merge, time as a range, the datum\nrule, what is carried over and the agent ceiling). Tell the person, and call again with start=true only after they say yes.\nIt never waits on the job: it returns at once with the job; follow it with get_terrain_extension. A larger area than an\nagent may start (the ceiling), or one over the source's limits, is refused in words with what to do next: ask the person\nto start it in the map, or offer an external catchment. The old terrain is kept; scenarios already built on it are not changed.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "box": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional larger area, [min_lon, min_lat, max_lon, max_lat] in WGS84 degrees; omit to use the box the line's partial-catchment warning (or the catchment check) suggests. It always includes the terrain's own area."
+        },
+        "delineation_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The line to run again on the larger terrain (default: the project's only line; several lines need a choice)"
+        },
+        "project_id": {
+          "description": "The project ID (Contributor rights; a launch-level key to start)",
+          "type": "integer"
+        },
+        "start": {
+          "default": false,
+          "description": "False (default): only the estimate, nothing is fetched. True: start it. Set True only after you told the person the estimate and they said yes.",
+          "type": "boolean"
+        },
+        "terrain_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The terrain to extend (default: the line's terrain, else the newest ready one)"
+        }
+      },
+      "required": [
+        "project_id"
+      ],
+      "type": "object"
+    },
+    "name": "extend_terrain_to_catchment",
+    "title": "Extend the terrain to the catchment (estimate first)"
   },
   {
     "annotations": {
@@ -2139,6 +2253,53 @@
       "idempotentHint": true,
       "openWorldHint": false,
       "readOnlyHint": true,
+      "title": "Wait for an extension of the terrain"
+    },
+    "description": "Wait for an extension of the terrain to the catchment, the way get_terrain_merge waits for a merge.\n\nReturns `outcome` (done | failed | cancelled | timed_out | none), the job's `extension` (state, step, run, what was\ncarried) and, once done, the height-datum outcome (measured, or not measured and so not shifted), what was carried to\nthe new terrain and what was not, and whether the line still has partial-catchment warnings. `timed_out` is normal:\nthe job can take many hours, so read again later; do not wait in a loop. It never starts a second job. Read-only for the\ncaller (reading moves the job on only for a key that may start it). Relay `say_to_user`.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "extension_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`extension_id` from extend_terrain_to_catchment; omit to read the project's live job, else its latest one"
+        },
+        "poll_interval_seconds": {
+          "default": 5.0,
+          "description": "Seconds between polls (default 5)",
+          "type": "number"
+        },
+        "project_id": {
+          "description": "The project ID",
+          "type": "integer"
+        },
+        "timeout_seconds": {
+          "default": 110,
+          "description": "How long this call keeps polling before it returns `timed_out` (default 110, ceiling 110). 0 = one read, no waiting.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_terrain_extension",
+    "title": "Wait for an extension of the terrain"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
       "title": "Wait for a terrain merge"
     },
     "description": "Wait for a terrain merge started by merge_terrains until the merged terrain is `ready` (or `error`).\n\nReturns `outcome` (ready | error | timed_out), `phase` (merging: the terrains are being merged;\nimporting: the merged terrain is being published; then ready or error), `terrain_id` of the merged\nterrain once it exists, and its record. `timed_out` is normal: call again with the same arguments.\nIf the merge itself failed, `outcome` is `error` at once with Hydrata's reason in `error`; tell the user.\nOnce `ready`, use `terrain_id` like any other terrain (get_terrain, sample_terrain, a scenario's terrain).\nRead-only.",
@@ -2280,7 +2441,7 @@
       "readOnlyHint": true,
       "title": "List what waits for a person's judgement"
     },
-    "description": "List what waits for a person's judgement in a project, or on one line: the warnings, what an agent built (a line,\na diversion it ticked, sub-catchments or an edit, an adopt, a model boundary) and an agent's proposals (a drainage\ncorrection, a boundary or link on sub-catchments). Each item has its `kind` (warning, agent_built or proposal), its\n`label` and `who_decides`; `counts` per kind; `decided_count` items already decided. Warnings are advice: they never\nhold a confirm, and an agent may dismiss one it has checked (dismiss_warning, with the warning's `subject_type`,\n`subject_id` and `fingerprint` from here) under the person's grant. What an agent built and an agent's proposals wait\nfor a person's one click on the map: no tool accepts or rejects them, and Hydrata refuses an agent key that tries.\nGive the user the link. Read-only.",
+    "description": "List what waits for a person's judgement in a project, or on one line: the warnings, what an agent built (a line,\na diversion it ticked, sub-catchments or an edit, an adopt, a model boundary) and an agent's proposals (a drainage\ncorrection, a boundary or link on sub-catchments). Each item has its `kind` (warning, agent_built or proposal), its\n`label` and `who_decides`; `counts` per kind; `decided_count` items already decided. Warnings are advice: they never\nhold a confirm, and an agent may dismiss one it has checked (dismiss_warning, with the warning's `subject_type`,\n`subject_id` and `fingerprint` from here) under the person's grant. What an agent built and an agent's proposals wait\nfor a person's one click on the map: no tool accepts or rejects them, and Hydrata refuses an agent key that tries.\nA held build (kind `build_hold`, subject_type `scenario`) is an entering river crossing the model boundary with no\ninflow: add an inflow at each crossing, or a person records 'model part of the catchment' with a reason. Give the user the link. Read-only.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -2417,7 +2578,7 @@
       "readOnlyHint": true,
       "title": "List the terrain Hydrata can fetch for a site"
     },
-    "description": "List the terrain Hydrata can fetch for a site, finest resolution first.\n\nNever fetch terrain from outside Hydrata (another DEM service or download)\nwhere a Hydrata source covers the site: call this first. Each source row has `key`,\n`name`, `resolution_m`, `coverage_pct` (share of your box it has data for),\n`cap` (`state` ok | too_large, the area and the maximum, and a plain `message`\nwhen too large), `vertical_datum`, `credit` and `licence`. Only sources with some\ncoverage appear: Copernicus GLO-30 (30 m, worldwide) always, and finer regional\nLiDAR such as Geoscience Australia 5 m where it has data. Pick one whose `cap.state`\nis ok and pass its `key` to create_terrain_from_source. Tell the user which source\nyou chose, its resolution, licence and datum (`say_to_user` says it for you).",
+    "description": "List the terrain Hydrata can fetch for a site, finest resolution first.\n\nNever fetch terrain from outside Hydrata (another DEM service or download)\nwhere a Hydrata source covers the site: call this first. Each source row has `key`,\n`name`, `resolution_m`, `coverage_pct` (share of your box it has data for),\n`cap` (`state` ok | too_large, the area and the maximum, and a plain `message`\nwhen too large), `vertical_datum`, `credit` and `licence`. Only sources with some\ncoverage appear: Copernicus GLO-30 (30 m, worldwide) always, and finer regional\nLiDAR such as Geoscience Australia 5 m where it has data. Pick one whose `cap.state`\nis ok and pass its `key` to create_terrain_from_source. Tell the user which source\nyou chose, its resolution, licence and datum (`say_to_user` says it for you).\n\n`catchment_finding` follows the mapped rivers that ENTER the box (HydroSHEDS v1, screening grade): `entering_rivers`\n(side, crossing, upstream area, role; OpenStreetMap names, direction unverified), `inflow_area_km2` (what they drain in\ntotal, a shared catchment counted once), `box_share_of_total_pct` (the box over the box plus that inflow),\n`flagged_inflows` (a river too big to extend to: model part of the catchment, with an inflow at its crossing),\n`suggested_box` with the terrain limits checked, and `fixes` in order (the user's own terrain; the suggested box; an\nexternal catchment). `box_covers_catchment` is true only when no mapped river enters and the box holds the ground upstream\nof every river in it. If its `status` is `unavailable` the check could not be read: the fetch can still go ahead.\n`say_to_user` leads with it: tell the user, and ask before fetching the suggested box.\n\nThe finding is fetched in a second request, after the list (it can take several seconds); if that request fails\nor times out the list is still returned and `say_to_user` says once \"Catchment check unavailable\". When you fetch a\nsuggested box, pass it as `bbox` and the box you were FIRST asked about as `interest` (here and in\ncreate_terrain_from_source): the finding is then judged for that area (\"the area you drew\") inside the terrain box,\nand a river that enters the larger box but does not flow to the area drawn is not counted.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -2427,6 +2588,21 @@
             "type": "number"
           },
           "type": "array"
+        },
+        "interest": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "OPTIONAL. The box the user FIRST asked about, [min_lon, min_lat, max_lon, max_lat], inside `bbox`. Leave it out the first time. When you fetch a SUGGESTED (larger) box from a catchment finding, pass the suggested box as `bbox` and the box you were first asked about as `interest`: the check is then judged for that area, so rivers that enter the larger box but do not flow to it are not counted."
         },
         "project_id": {
           "description": "The project ID (the key needs Contributor rights on it)",
@@ -2852,6 +3028,77 @@
     },
     "name": "propose_drainage_correction",
     "title": "Propose a drainage barrier, opening or excluded ground"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Propose an external catchment for a river too large to extend to"
+    },
+    "description": "Propose an external catchment: the HydroSHEDS catchment upstream of the terrain, for a river too large to extend to.\n\nOffer it after the person's own terrain and an extension have been ruled out (see the catchment finding's `fixes`).\nThe server copies the river and its crossing from the catchment finding for the terrain's box: no number you type is\nstored. It changes nothing until a PERSON accepts it on the map; applying its flow (their own series or a constant flow)\nis a person's act too, and no tool accepts, applies or acknowledges anything. Give the person `ui_url`.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "lat": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only to choose between two crossings of one river: the crossing's latitude"
+        },
+        "lon": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only to choose between two crossings of one river: the crossing's longitude"
+        },
+        "note": {
+          "description": "Why, in one or two sentences the person will read when they decide (1 to 500 characters)",
+          "type": "string"
+        },
+        "project_id": {
+          "description": "The project ID (Editor rights)",
+          "type": "integer"
+        },
+        "reach_id": {
+          "description": "`id` of a river in the catchment finding's `entering_rivers` (list_terrain_sources, or a flagged inflow)",
+          "type": "integer"
+        },
+        "terrain_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The terrain whose edge the river enters (default: the project's only line's terrain, else the newest ready)"
+        }
+      },
+      "required": [
+        "project_id",
+        "reach_id",
+        "note"
+      ],
+      "type": "object"
+    },
+    "name": "propose_external_catchment",
+    "title": "Propose an external catchment for a river too large to extend to"
   },
   {
     "annotations": {

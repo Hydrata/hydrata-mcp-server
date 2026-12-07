@@ -340,9 +340,11 @@ class TestGetTerrainExtrapolatedGround:
         say = data["say_to_user"] if "say_to_user" in data else json.dumps(data)
         assert "extrapolated ground" in say
         assert (
-            "Catchments over it are not real. Leave it out, or keep a real surface. Only a person can leave this ground out, in Catchments. Tell the user."
+            "Catchments over it are not real. Leave it out, or keep a real surface. Only you can leave this ground out, in Catchments."
             in say
         )
+        assert "Tell the user" not in say
+        assert "only they can leave this ground out" in data["next_step"]
         warning = data["summary"]["extrapolated_ground"]
         assert warning["state"] == "flagged" and warning["fraction"] == pytest.approx(0.4165)
         # the agent reads the warning, not the map geometry (a person sees that on the map)

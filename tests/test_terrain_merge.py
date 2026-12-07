@@ -250,7 +250,7 @@ async def test_get_terrain_merge_failed_derive_returns_error_with_hydratas_reaso
     assert data["outcome"] == "error" and data["phase"] == "merging" and data["terrain_id"] is None
     assert data["error"] == MERGE_FAILED
     assert "merge failed" in data["say_to_user"] and MERGE_FAILED in data["say_to_user"]
-    assert "next_step" not in data
+    assert "Tell the user" not in data["say_to_user"] and "Tell the person the merge failed" in data["next_step"]
 
 
 @respx.mock

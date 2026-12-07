@@ -8,10 +8,12 @@ from fastmcp.exceptions import ToolError
 
 from ._common import _data, _tool, client
 from ._helpers import (
+    ENTERING_RIVER_NO_INFLOW,
     INPUT_REVIEW_REFUSALS,
     POLL_DEFAULT_TIMEOUT_SECONDS,
     SOURCES_ARGUMENT_HELP,
     _alternate,
+    _build_hold_hand_back,
     _clean_sources,
     _elide_presigned,
     _hand_back,
@@ -304,6 +306,8 @@ async def _build_hand_back(result: dict, project_id, scenario_id, seen: dict) ->
     """ui_url / summary / say_to_user for every build_scenario answer (TASK-3203)."""
     if result.get("error_code") in INPUT_REVIEW_REFUSALS:
         return await _input_review_hand_back(result, project_id, scenario_id)
+    if result.get("error_code") == ENTERING_RIVER_NO_INFLOW:
+        return await _build_hold_hand_back(result, project_id, scenario_id)
     run_quote = run_list_price = None
     try:  # the built run's quote (the figure the ledger debits) lives only on the run record; best effort
         if result.get("run_id") is not None and result.get("outcome") == "built":
@@ -747,7 +751,16 @@ async def build_scenario(
        UNREVIEWED_INPUTS (inputs you wrote that the user has not reviewed)
        answers `outcome` `unreviewed_inputs` with the `unreviewed_inputs` list and a
        `ui_url` to the scenario's review screen: give the user the link, poll
-       get_scenario until its `unreviewed_inputs` is empty, then build again. A 409 WITHOUT
+       get_scenario until its `unreviewed_inputs` is empty, then build again. 409
+       ENTERING_RIVER_NO_INFLOW (a mapped river enters across the model boundary
+       with no inflow near the crossing) answers `outcome` `entering_river_no_inflow`
+       with `entering_rivers`, the crossings and three `fixes` in order (own data,
+       extend the terrain to the catchment, an external catchment): ask the user
+       whether to add an inflow at each crossing or to record 'model part of the
+       catchment' (only a person can, with a reason, in the Scenario panel behind
+       `ui_url`); do not build again in a loop. A 202 may carry `catchment_check`
+       (`checked`, or `unavailable` with a reason: the build was not held on it).
+       A 409 WITHOUT
        an error_code is the dedup body ({status, run_id, detail}: a build is
        already in flight) — the tool resumes polling that run.
     5. On 202 poll the detail's `computed_status` (created → building →

@@ -48,7 +48,12 @@ async def get_project(
         say = _levels_sentence(levels, has_terrain=newest is not None)
         mismatch = (newest or {}).get("levels_datum_mismatch")
         if isinstance(mismatch, str) and mismatch:
-            say += f" WARNING: {_data(mismatch)} Tell the user, and do not mix the two sets of heights."
+            say += f" WARNING: {_data(mismatch)} Do not mix the two sets of heights."
+            data["next_step"] = "Tell the person about the datum warning."
+        elif not levels:
+            data["next_step"] = "Ask the person which datum their levels are in" + (
+                ", and record their answer with set_levels_datum." if newest is not None else "."
+            )
         data["say_to_user"] = say
     return json.dumps(_elide_presigned(data), indent=2)
 
@@ -57,11 +62,11 @@ def _levels_sentence(levels, has_terrain: bool = False) -> str:
     """TASK-4118: the project's levels datum in one sentence for the user.
 
     TASK-4376: once the project has its terrain the answer is recorded with set_levels_datum (get_terrain says
-    the same), so the agent does not reach for create_terrain_from_source again.
+    the same), so the agent does not reach for create_terrain_from_source again; that instruction is the ``next_step``
+    of get_project, not part of this sentence (the sentence is for the person).
     """
     if not levels:
-        say = "No levels datum is recorded for this project: ask the user which datum their levels are in"
-        return f"{say}, and record their answer with set_levels_datum." if has_terrain else f"{say}."
+        return "No levels datum is recorded for this project."
     who = f", declared by {_data(str(levels['declared_by']))}" if levels.get("declared_by") else ""
     return f"The user's levels are on {_data(str(levels.get('label') or levels.get('datum')))}{who}."
 

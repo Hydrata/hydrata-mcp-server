@@ -398,7 +398,8 @@ async def test_a_second_line_refused_one_line_per_project_asks_the_person_to_tur
     data = _tool_json(await _call_as_caller(_server, "delineate_catchments", NEW_ARGS))
     assert data["outcome"] == "refused" and data["http_status"] == 409 and data["error_code"] == "ONE_LINE_PER_PROJECT"
     assert sentence in data["say_to_user"]
-    assert 'turn "More than one line" on in the browser' in data["say_to_user"]
+    assert 'Turn on "More than one line" in the project settings' in data["say_to_user"]
+    assert "ask the user" not in data["say_to_user"].lower() and 'turn "More than one line" on' in data["next_step"]
     assert "confirmed delineation" not in data["say_to_user"]
 
 
@@ -444,7 +445,8 @@ async def test_delineate_with_an_id_of_a_delineation_a_person_made_passes_on_the
         )
     )
     assert data["outcome"] == "refused" and data["http_status"] == 403 and data["error_code"] == "AGENT_KEY_SCOPE"
-    assert detail in data["say_to_user"] and "ask the user" in data["say_to_user"].lower()
+    assert detail in data["say_to_user"] and "ask the user" not in data["say_to_user"].lower()
+    assert "ask the person to change it in the browser" in data["next_step"]
 
 
 @respx.mock
@@ -561,7 +563,8 @@ async def test_a_refused_run_on_a_confirmed_line_carries_the_same_sentence_for_t
     )
     assert data["outcome"] == "refused" and data["confirmed"] is True
     say = data["say_to_user"]
-    assert detail in say and "ask the user" in say.lower() and say.endswith(CONFIRMED_LAPSES)
+    assert detail in say and "ask the user" not in say.lower() and say.endswith(CONFIRMED_LAPSES)
+    assert "ask the person to change it in the browser" in data["next_step"]
 
 
 @respx.mock
@@ -1707,7 +1710,10 @@ async def test_promote_catchments_is_refused_for_an_unconfirmed_line_and_says_a_
     data = _tool_json(await _call_as_caller(_server, "adopt_catchments", {"project_id": 42, "delineation_id": 9}))
     assert data["outcome"] == "refused" and data["error_code"] == "NOT_CONFIRMED" and data["http_status"] == 409
     assert data["say_to_user"].startswith("Adoption refused: Confirm the line first: ")
-    assert "Ask the user to check and confirm the line in the browser" in data["say_to_user"]
+    assert (
+        "Check and confirm the line in the browser" in data["say_to_user"] and "Ask the user" not in data["say_to_user"]
+    )
+    assert "Ask the person to check and confirm the line in the browser" in data["next_step"]
     assert data["ui_url"].endswith(MAP_URL)
 
 
@@ -1734,7 +1740,8 @@ async def test_promote_catchments_again_asks_the_user_first_and_reads_the_change
     )
     refused = _tool_json(await _call_as_caller(_server, "adopt_catchments", {"project_id": 42, "delineation_id": 9}))
     assert refused["error_code"] == "ADOPTED_ALREADY" and refused["adopted_layer"]["line_changed_since"] is True
-    assert "Ask the user" in refused["say_to_user"] and "replace=true" in refused["say_to_user"]
+    assert "Ask the user" not in refused["say_to_user"] and "replace=true" not in refused["say_to_user"]
+    assert "Ask the person" in refused["next_step"] and "replace=true" in refused["next_step"]
     assert "the line has changed since" in refused["say_to_user"] and "print" not in refused["say_to_user"]
     done = _tool_json(
         await _call_as_caller(_server, "adopt_catchments", {"project_id": 42, "delineation_id": 9, "replace": True})
@@ -1762,7 +1769,7 @@ async def test_adopt_again_refusal_never_says_promote_to_the_agent(_server, api_
     )
     refused = _tool_json(await _call_as_caller(_server, "adopt_catchments", {"project_id": 42, "delineation_id": 9}))
     assert refused["error_code"] == "ADOPTED_ALREADY" and refused["summary"]["error_code"] == "ADOPTED_ALREADY"
-    assert refused["adopted_layer"]["line_changed_since"] is False and "replace=true" in refused["say_to_user"]
+    assert refused["adopted_layer"]["line_changed_since"] is False and "replace=true" in refused["next_step"]
     assert "promot" not in json.dumps({k: v for k, v in refused.items() if k != "ui_url"}).lower()
 
 
@@ -2181,3 +2188,70 @@ async def test_get_delineation_subcatchment_name_form_reads_chainage_names_on_th
         respx.get(ONE).mock(return_value=httpx.Response(200, json=doc))
         data = await _read(_server, timeout_seconds=0, poll_interval_seconds=0)
         assert data["line"]["chainage_names"] is on
+
+
+@respx.mock
+async def test_a_partial_catchment_warning_sends_the_agent_to_data_first_and_never_to_acknowledge(_server):
+    """TASK-4908 / TASK-4876: the warning's instructions are in next_step, in the operator's order."""
+    _mock_project()
+    warning = {
+        "code": "catchment_partial",
+        "sentence": "The catchment runs off the terrain.",
+        "at_m": None,
+        "catchments": [0],
+    }
+    doc = _doc()
+    doc["warnings"] = [warning]
+    respx.get(ONE).mock(return_value=httpx.Response(200, json=doc))
+    data = await _read(_server, timeout_seconds=0)
+    step = data["next_step"]
+    assert (
+        step.index("own terrain") < step.index("extend_terrain_to_catchment") < step.index("propose_external_catchment")
+    )
+    assert "acknowledge" not in step.lower() and "only a person" in step
+    assert "extend_terrain_to_catchment" not in data["say_to_user"]
+
+
+@respx.mock
+async def test_a_partial_catchment_step_is_kept_when_a_next_step_is_already_set(_server):
+    """TASK-4908: the catchment step is appended to a live-run step, not dropped."""
+    _mock_project()
+    full = _job("running", "full", runs_on="batch", elapsed_s=600)
+    doc = _doc(job=full)
+    doc["warnings"] = [{"code": "catchment_partial", "sentence": "x", "at_m": None, "catchments": [0]}]
+    respx.get(ONE).mock(return_value=httpx.Response(200, json=doc))
+    data = await _read(_server, timeout_seconds=0, wait_for_full_run=True)
+    step = data["next_step"]
+    assert "do not wait in a loop" in step and "own terrain" in step
+
+
+@respx.mock
+async def test_an_unfinished_hydrosheds_check_is_said_to_the_person_and_the_retry_is_the_agents_next_step(_server):
+    """TASK-5047 (#5142 b): the catchment facts hit their deadline, so the edge note also says the check did not finish."""
+    _mock_project()
+    doc = _doc()
+    doc["warnings"] = [
+        {
+            "code": "catchment_cut_by_terrain_edge",
+            "sentence": WARN_EDGE,
+            "fix_sentence": FIX_EDGE,
+            "hydrosheds_check": "unfinished",
+            "at_m": None,
+            "catchments": [102],
+        }
+    ]
+    respx.get(ONE).mock(return_value=httpx.Response(200, json=doc))
+    data = await _read(_server, timeout_seconds=0)
+    say = data["say_to_user"]
+    assert WARN_EDGE in say and "The HydroSHEDS check of rivers entering this catchment did not finish" in say
+    assert "rivers entering it may be missing" in say and "Tell the user" not in say
+    assert "run_again" not in data["say_to_user"].split("HydroSHEDS check")[1]
+    assert "run_again=True" in data["next_step"] and "only if they say yes" in data["next_step"]
+
+
+@respx.mock
+async def test_a_finished_hydrosheds_check_says_nothing_of_it(_server):
+    _mock_project()
+    respx.get(ONE).mock(return_value=httpx.Response(200, json=_doc()))
+    data = await _read(_server, timeout_seconds=0)
+    assert "did not finish" not in data["say_to_user"] and "HydroSHEDS check" not in data.get("next_step", "")
