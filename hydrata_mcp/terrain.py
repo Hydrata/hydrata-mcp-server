@@ -9,7 +9,7 @@ from typing import Annotated
 from fastmcp.exceptions import ToolError
 from pydantic import Field, WrapValidator
 
-from ._common import _data, _tool, client
+from ._common import DATA_CLOSE, DATA_OPEN, _data, _tool, client
 from ._helpers import (
     POLL_DEFAULT_TIMEOUT_SECONDS,
     _alternate,
@@ -922,7 +922,7 @@ def _inflow_words(x: dict, interest: bool, box_label: str) -> str:
     return f"{subject}{drains} model part of the catchment, with an inflow at that crossing."
 
 
-def _inflow_short(x: dict, box_label: str = "the box", coords: bool = True, name: bool = True) -> str:
+def _inflow_short(x: dict, box_label: str = "the box", coords: bool = True, name: bool = True, compact: bool = False) -> str:
     """A flagged inflow in a few words (used when the message is long: the 3 largest are named, the rest counted)."""
     lon, lat = _num(x.get("lon")), _num(x.get("lat"))
     if lon is None or lat is None:
@@ -930,6 +930,8 @@ def _inflow_short(x: dict, box_label: str = "the box", coords: bool = True, name
     km2, size, differs = _new_and_size(x)
     name = (_name_of(x) if name else None) or "A river"
     where = f" at longitude {lon:.4f}, latitude {lat:.4f}" if coords else ""
+    if differs and compact:  # the shortest level: the figure, the crossing, then the river's size
+        return f"{name} brings about {_km2_text(km2)} of new ground{where} (river size {_km2_text(size)})."
     if differs:
         return (
             f"{name} brings about {_km2_text(km2)} of new ground into {box_label}{where} (the river drains about "
@@ -938,7 +940,7 @@ def _inflow_short(x: dict, box_label: str = "the box", coords: bool = True, name
     return f"{name} drains about {_km2_text(km2) if km2 is not None else 'a large area'}{where}."
 
 
-def _inflow_tiny(x: dict, box_label: str = "the box") -> str:
+def _inflow_tiny(x: dict) -> str:
     """The shortest form of a flagged inflow after the first: its figure and its crossing, built from the fields (never by
     cutting the longer sentence)."""
     lon, lat = _num(x.get("lon")), _num(x.get("lat"))
@@ -964,6 +966,18 @@ def _reentry_words(counted: list[dict], box_label: str) -> str:
     )
 
 
+def _shorten_names(value, cap: int):
+    """A copy of ``value`` with every ``name`` string cut to ``cap`` characters (and "…"): the words keep their caveats and coordinates."""
+    if isinstance(value, dict):
+        return {
+            k: (v[: cap - 1].rstrip() + "…" if k == "name" and isinstance(v, str) and len(v) > cap else _shorten_names(v, cap))
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_shorten_names(v, cap) for v in value]
+    return value
+
+
 def _catchment_words(finding, fetched: bool = False) -> str:
     """The catchment finding as words, with the data-coverage caveat added HERE, once, for every status that has a message
     (a partial-coverage answer never goes without it, whatever the path of the words). Never raises: a payload that cannot
@@ -986,10 +1000,26 @@ def _catchment_words(finding, fetched: bool = False) -> str:
             text = body + offer
             if len(text) <= _LIMIT:
                 break
-        if len(text) > _LIMIT:  # the last resort: the offer stays whole, the body is cut at a word (TASK-4965)
+        for cap in (80, 24):  # still long: shorten the river NAMES (never a caveat or the offer), then word it again at level 2
+            if len(text) <= _LIMIT:
+                break
+            short = _shorten_names(finding, cap)
+            body, offer = _catchment_parts(short, fetched, 2)
+            if (
+                isinstance(short, dict)
+                and short.get("status") in ("ok", "no_reference")
+                and short.get("coverage") not in (None, "full")
+                and _COVERAGE_CAVEAT.strip() not in body
+                and _COVERAGE_CAVEAT_INTEREST.strip() not in body
+            ):
+                body += note
+            text = body + offer
+        if len(text) > _LIMIT:  # the very last resort: the body is cut at a word, never inside a <untrusted-data> envelope
             room = max(200, _LIMIT - len(offer) - 1)
-            text = body[:room].rsplit(" ", 1)[0].rstrip(",;:") + "…" + offer
-            text = text[:_LIMIT]
+            cut = body[:room].rsplit(" ", 1)[0].rstrip(",;:")
+            if cut.rfind(DATA_OPEN) > cut.rfind(DATA_CLOSE):
+                cut = cut[: cut.rfind(DATA_OPEN)].rstrip(" ,;:")
+            text = (cut + "…" + offer)[:_LIMIT]
         return text
     except Exception:  # noqa: BLE001 - words must never sink the tool
         return (
@@ -1180,9 +1210,9 @@ def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[st
         inflow_words = [_inflow_words(x, interest, box_label) for x in named]
     else:
         # the shortest level keeps the coordinates of all three; only the first keeps its river name (the others are "A river")
-        inflow_words = [_inflow_short(x, box_label, coords=True, name=(level < 2 or i == 0)) for i, x in enumerate(named)]
+        inflow_words = [_inflow_short(x, box_label, coords=True, name=(level < 2 or i == 0), compact=level == 2) for i, x in enumerate(named)]
         if level == 2:  # the shortest: after the first, "Another: about N km² ... at longitude .., latitude .." built from the fields
-            inflow_words = [w if i == 0 else _inflow_tiny(x, box_label) for i, (w, x) in enumerate(zip(inflow_words, named))]
+            inflow_words = [w if i == 0 else _inflow_tiny(x) for i, (w, x) in enumerate(zip(inflow_words, named))]
     inflow_words = [w for w in inflow_words if w]
     words += "".join(f" {w}" for w in inflow_words)
     if inflow_words and level == 2:

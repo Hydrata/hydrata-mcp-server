@@ -1632,3 +1632,22 @@ def test_external_catchment_offer_speaks_to_the_person():
     from hydrata_mcp import terrain
 
     assert "your own series" in terrain._EXTERNAL and "their own" not in terrain._EXTERNAL
+
+
+@pytest.mark.parametrize("interest", [False, True])
+@pytest.mark.parametrize("name_len", [60, 255, 1300])
+def test_N1_N2_at_the_cap_the_names_are_shortened_first_never_a_caveat_a_coordinate_or_an_envelope(interest, name_len):
+    """TASK-4965 verifier: the last-resort cut dropped the "Also: ... assumed ... incomplete" caveats, and a 1,300-character first name
+    was cut inside its <untrusted-data> envelope with every coordinate after it."""
+    f = _long_finding(14, new_ground=True)
+    for x in f["flagged_inflows"] + f["entering_rivers"]:
+        x["name"] = ("Riverword " * 200)[:name_len]
+    f.update(entering_river_count=20, interest=[1, 2, 3, 4] if interest else None, interest_unresolved_count=5,
+             upstream_partial_coverage_count=3, unlocated_river_count=2, tiny_river_count=40)
+    say = _words(f)
+    assert len(say) <= 1300, len(say)
+    for flagged in f["flagged_inflows"][:3]:
+        assert f"longitude {flagged['lon']:.4f}, latitude {flagged['lat']:.4f}" in say, say
+    for caveat in ("assumed", "incomplete", "If not, I can fetch"):
+        assert caveat in say, (caveat, say)
+    assert say.count("<untrusted-data>") == say.count("</untrusted-data>")
