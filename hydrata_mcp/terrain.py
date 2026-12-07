@@ -922,7 +922,9 @@ def _inflow_words(x: dict, interest: bool, box_label: str) -> str:
     return f"{subject}{drains} model part of the catchment, with an inflow at that crossing."
 
 
-def _inflow_short(x: dict, box_label: str = "the box", coords: bool = True, name: bool = True, compact: bool = False) -> str:
+def _inflow_short(
+    x: dict, box_label: str = "the box", coords: bool = True, name: bool = True, compact: bool = False
+) -> str:
     """A flagged inflow in a few words (used when the message is long: the 3 largest are named, the rest counted)."""
     lon, lat = _num(x.get("lon")), _num(x.get("lat"))
     if lon is None or lat is None:
@@ -970,7 +972,11 @@ def _shorten_names(value, cap: int):
     """A copy of ``value`` with every ``name`` string cut to ``cap`` characters (and "…"): the words keep their caveats and coordinates."""
     if isinstance(value, dict):
         return {
-            k: (v[: cap - 1].rstrip() + "…" if k == "name" and isinstance(v, str) and len(v) > cap else _shorten_names(v, cap))
+            k: (
+                v[: cap - 1].rstrip() + "…"
+                if k == "name" and isinstance(v, str) and len(v) > cap
+                else _shorten_names(v, cap)
+            )
             for k, v in value.items()
         }
     if isinstance(value, list):
@@ -1000,7 +1006,11 @@ def _catchment_words(finding, fetched: bool = False) -> str:
             text = body + offer
             if len(text) <= _LIMIT:
                 break
-        for cap, lvl in ((80, 2), (24, 2), (24, 3)):  # still long: shorten the river NAMES (never a caveat or the offer), then word it again at level 2
+        for cap, lvl in (
+            (80, 2),
+            (24, 2),
+            (24, 3),
+        ):  # still long: shorten the river NAMES (never a caveat or the offer), then word it again at level 2
             if len(text) <= _LIMIT:
                 break
             short = _shorten_names(finding, cap)
@@ -1014,7 +1024,9 @@ def _catchment_words(finding, fetched: bool = False) -> str:
             ):
                 body += note
             text = body + offer
-        if len(text) > _LIMIT:  # the very last resort: the body is cut at a word, never inside a <untrusted-data> envelope
+        if (
+            len(text) > _LIMIT
+        ):  # the very last resort: the body is cut at a word, never inside a <untrusted-data> envelope
             room = max(200, _LIMIT - len(offer) - 1)
             cut = body[:room].rsplit(" ", 1)[0].rstrip(",;:")
             if cut.rfind(DATA_OPEN) > cut.rfind(DATA_CLOSE):
@@ -1056,7 +1068,9 @@ def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[st
         ), ""
     if finding.get("status") != "ok":
         return str(finding.get("message") or ""), ""
-    compact = level >= 3  # level 3: the shortest wording, with the optional detail (the not-counted breakdown) folded into one total
+    compact = (
+        level >= 3
+    )  # level 3: the shortest wording, with the optional detail (the not-counted breakdown) folded into one total
     level = min(level, 2)
     basis = finding.get("catchment_basis") or {}
     cite = f"{basis.get('source', 'HydroSHEDS')} {basis.get('version', 'v1')}, {basis.get('grade', 'screening')} grade"
@@ -1206,20 +1220,31 @@ def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[st
             pass  # said once, with the other data caveats
         else:
             words += f" Named on OpenStreetMap: {_join_and(shown)} (direction not yet verified)."
-    named = inflows[:3]  # TASK-4965 (P9): the three largest are named WITH their crossing at every level, the shortest included
+    named = inflows[
+        :3
+    ]  # TASK-4965 (P9): the three largest are named WITH their crossing at every level, the shortest included
     rest = len(inflows) - len(named)
     if level == 0:
         inflow_words = [_inflow_words(x, interest, box_label) for x in named]
     else:
         # the shortest level keeps the coordinates of all three; only the first keeps its river name (the others are "A river")
-        inflow_words = [_inflow_short(x, box_label, coords=True, name=(level < 2 or i == 0), compact=level == 2) for i, x in enumerate(named)]
-        if level == 2:  # the shortest: after the first, "Another: about N km² ... at longitude .., latitude .." built from the fields
+        inflow_words = [
+            _inflow_short(x, box_label, coords=True, name=(level < 2 or i == 0), compact=level == 2)
+            for i, x in enumerate(named)
+        ]
+        if (
+            level == 2
+        ):  # the shortest: after the first, "Another: about N km² ... at longitude .., latitude .." built from the fields
             inflow_words = [w if i == 0 else _inflow_tiny(x) for i, (w, x) in enumerate(zip(inflow_words, named))]
     inflow_words = [w for w in inflow_words if w]
     words += "".join(f" {w}" for w in inflow_words)
     if inflow_words and level == 2:
         if compact:
-            lead, verb = (f"These and {rest} more", "are") if rest else (("These", "are") if len(inflow_words) > 1 else ("It", "is"))
+            lead, verb = (
+                (f"These and {rest} more", "are")
+                if rest
+                else (("These", "are") if len(inflow_words) > 1 else ("It", "is"))
+            )
             words += f" {lead} {verb} too large to extend to: put an inflow at each."
         else:
             words += (

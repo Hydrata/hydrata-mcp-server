@@ -1205,9 +1205,15 @@ def test_P9_the_shortest_wording_still_gives_the_coordinates_of_the_three_larges
     f["inflow_area_km2"] = 557737.0
     f["message"] = "x"
     # long enough to need the shortest level: many listed-and-not-counted rivers, a suggested box and a caveat
-    f.update(tiny_river_count=2, margin_river_count=3, downstream_river_count=4, direction_assumed_count=2,
-             suggested_box=[125.0, -19.0, 128.0, -17.0], suggested_box_area_km2=31308.0,
-             suggested_box_limits={"state": "ok"})
+    f.update(
+        tiny_river_count=2,
+        margin_river_count=3,
+        downstream_river_count=4,
+        direction_assumed_count=2,
+        suggested_box=[125.0, -19.0, 128.0, -17.0],
+        suggested_box_area_km2=31308.0,
+        suggested_box_limits={"state": "ok"},
+    )
     say = _words(f)
     assert len(say) <= 1300, len(say)
     for flagged in f["flagged_inflows"][:3]:
@@ -1220,9 +1226,15 @@ def _long_finding(n, new_ground=False, long_names=False):
     f = _many_inflows(n)
     f["inflow_area_km2"] = 557737.0
     f["message"] = "x"
-    f.update(tiny_river_count=2, margin_river_count=3, downstream_river_count=4, direction_assumed_count=2,
-             suggested_box=[125.0, -19.0, 128.0, -17.0], suggested_box_area_km2=31308.0,
-             suggested_box_limits={"state": "ok"})
+    f.update(
+        tiny_river_count=2,
+        margin_river_count=3,
+        downstream_river_count=4,
+        direction_assumed_count=2,
+        suggested_box=[125.0, -19.0, 128.0, -17.0],
+        suggested_box_area_km2=31308.0,
+        suggested_box_limits={"state": "ok"},
+    )
     for i, x in enumerate(f["flagged_inflows"]):
         if new_ground:
             x["new_ground_km2"] = 900.0 - i
@@ -1248,8 +1260,14 @@ def test_P9_the_shortest_wording_is_built_from_the_fields_when_new_ground_differ
 
 def test_P9_level_two_never_exceeds_1300_characters_with_14_long_named_inflows():
     f = _long_finding(14, new_ground=True, long_names=True)
-    f.update(entering_river_count=20, interest=[1, 2, 3, 4], interest_unresolved_count=5, upstream_partial_coverage_count=3,
-             unlocated_river_count=2, tiny_river_count=40)
+    f.update(
+        entering_river_count=20,
+        interest=[1, 2, 3, 4],
+        interest_unresolved_count=5,
+        upstream_partial_coverage_count=3,
+        unlocated_river_count=2,
+        tiny_river_count=40,
+    )
     say = _words(f)
     assert len(say) <= 1300, len(say)
     assert "If not, I can fetch" in say  # the offer stays whole
@@ -1642,8 +1660,14 @@ def test_N1_N2_at_the_cap_the_names_are_shortened_first_never_a_caveat_a_coordin
     f = _long_finding(14, new_ground=True)
     for x in f["flagged_inflows"] + f["entering_rivers"]:
         x["name"] = ("Riverword " * 200)[:name_len]
-    f.update(entering_river_count=20, interest=[1, 2, 3, 4] if interest else None, interest_unresolved_count=5,
-             upstream_partial_coverage_count=3, unlocated_river_count=2, tiny_river_count=40)
+    f.update(
+        entering_river_count=20,
+        interest=[1, 2, 3, 4] if interest else None,
+        interest_unresolved_count=5,
+        upstream_partial_coverage_count=3,
+        unlocated_river_count=2,
+        tiny_river_count=40,
+    )
     say = _words(f)
     assert len(say) <= 1300, len(say)
     for flagged in f["flagged_inflows"][:3]:
@@ -1657,8 +1681,14 @@ def test_N1_the_coverage_caveat_is_whole_when_14_rivers_with_an_interest_and_lon
     """TASK-4965 verifier (p9b): the body ended "... may be incomplete. The check of the..." : the optional detail (the not-counted
     breakdown, the "These and N others" sentence) is folded first, before any caveat can be cut."""
     f = _long_finding(14, new_ground=True, long_names=True)
-    f.update(entering_river_count=20, interest=[1, 2, 3, 4], interest_unresolved_count=5, upstream_partial_coverage_count=3,
-             unlocated_river_count=2, tiny_river_count=40)
+    f.update(
+        entering_river_count=20,
+        interest=[1, 2, 3, 4],
+        interest_unresolved_count=5,
+        upstream_partial_coverage_count=3,
+        unlocated_river_count=2,
+        tiny_river_count=40,
+    )
     say = _words(f)
     assert len(say) <= 1300, len(say)
     assert "The check of the terrain box may be incomplete near a coast or the edge of the published data." in say, say

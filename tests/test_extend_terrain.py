@@ -503,10 +503,18 @@ async def test_extend_terrain_a_job_a_person_took_over_asks_the_person_to_run_th
     """TASK-4972/5047: AGENT_KEY_SCOPE on the failed job is not 'start again': the person runs the line on the new terrain."""
     _base_map()
     text = "The larger terrain is ready and is in the project, but a person has taken over the line since."
-    job = {**JOB_FETCHING, "state": "failed", "live": False, "failure": {"code": "AGENT_KEY_SCOPE", "sentence": text}, "summary": text}
+    job = {
+        **JOB_FETCHING,
+        "state": "failed",
+        "live": False,
+        "failure": {"code": "AGENT_KEY_SCOPE", "sentence": text},
+        "summary": text,
+    }
     respx.get(JOB).mock(return_value=httpx.Response(200, json=job))
     data = _tool_json(
-        await _call_as_caller(_server, "get_terrain_extension", {"project_id": 42, "extension_id": 9, "timeout_seconds": 0})
+        await _call_as_caller(
+            _server, "get_terrain_extension", {"project_id": 42, "extension_id": 9, "timeout_seconds": 0}
+        )
     )
     assert data["outcome"] == "failed" and text in _say(data)
     assert "Ask the person to run the line" in data["next_step"] and "do not run it yourself" in data["next_step"]
