@@ -2225,3 +2225,35 @@ async def test_a_partial_catchment_step_is_kept_when_a_next_step_is_already_set(
     data = await _read(_server, timeout_seconds=0, wait_for_full_run=True)
     step = data["next_step"]
     assert "do not wait in a loop" in step and "own terrain" in step
+
+
+@respx.mock
+async def test_an_unfinished_hydrosheds_check_is_said_to_the_person_and_the_retry_is_the_agents_next_step(_server):
+    """TASK-5047 (#5142 b): the catchment facts hit their deadline, so the edge note also says the check did not finish."""
+    _mock_project()
+    doc = _doc()
+    doc["warnings"] = [
+        {
+            "code": "catchment_cut_by_terrain_edge",
+            "sentence": WARN_EDGE,
+            "fix_sentence": FIX_EDGE,
+            "hydrosheds_check": "unfinished",
+            "at_m": None,
+            "catchments": [102],
+        }
+    ]
+    respx.get(ONE).mock(return_value=httpx.Response(200, json=doc))
+    data = await _read(_server, timeout_seconds=0)
+    say = data["say_to_user"]
+    assert WARN_EDGE in say and "The HydroSHEDS check of rivers entering this catchment did not finish" in say
+    assert "rivers entering it may be missing" in say and "Tell the user" not in say
+    assert "run_again" not in data["say_to_user"].split("HydroSHEDS check")[1]
+    assert "run_again=True" in data["next_step"] and "only if they say yes" in data["next_step"]
+
+
+@respx.mock
+async def test_a_finished_hydrosheds_check_says_nothing_of_it(_server):
+    _mock_project()
+    respx.get(ONE).mock(return_value=httpx.Response(200, json=_doc()))
+    data = await _read(_server, timeout_seconds=0)
+    assert "did not finish" not in data["say_to_user"] and "HydroSHEDS check" not in data.get("next_step", "")

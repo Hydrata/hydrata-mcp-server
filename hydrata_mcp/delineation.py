@@ -72,7 +72,17 @@ def _with_fix(doc) -> str | None:
     if not isinstance(sentence, str) or not sentence:
         return None
     fix = doc.get("fix_sentence")
-    return f"{sentence} {fix}" if isinstance(fix, str) and fix else sentence
+    words = f"{sentence} {fix}" if isinstance(fix, str) and fix else sentence
+    if doc.get("hydrosheds_check") == "unfinished":
+        words = f"{words} {HYDROSHEDS_UNFINISHED_WORDS}"
+    return words
+
+
+# TASK-5047 (#5142 b): the catchment facts hit their deadline before the river reads finished (the warning carries
+# hydrosheds_check: "unfinished"). Words for the person; the retry is the agent's next_step.
+HYDROSHEDS_UNFINISHED_WORDS = (
+    "The HydroSHEDS check of rivers entering this catchment did not finish, so rivers entering it may be missing."
+)
 
 
 # ---------------------------------------------------------------------------
@@ -947,6 +957,11 @@ def _partial_catchment_step(result: dict, project_id, delineation_id) -> str:
     )
 
 
+def _hydrosheds_unfinished(result: dict) -> bool:
+    warnings = result.get("warnings") if isinstance(result.get("warnings"), list) else []
+    return any(isinstance(w, dict) and w.get("hydrosheds_check") == "unfinished" for w in warnings)
+
+
 @_tool("get_delineation")
 async def get_delineation(
     project_id: Annotated[int, "The project ID"],
@@ -1071,6 +1086,12 @@ async def get_delineation(
             result["token_refresh_pending"] = True
             result["next_step"] = TOKEN_REFRESH_NEXT_STEP.format(tool="get_delineation")
     partial = _partial_catchment_step(result, project_id, delineation_id)
+    if _hydrosheds_unfinished(result):
+        retry = (
+            "The HydroSHEDS check did not finish: tell the person rivers entering may be missing, and retry it with "
+            f"delineate_catchments(project_id={project_id}, delineation_id={delineation_id}, run_again=True) only if they say yes."
+        )
+        partial = f"{partial} {retry}" if partial else retry
     if partial:
         result["next_step"] = f"{result['next_step']} {partial}" if result.get("next_step") else partial
     summary = {
