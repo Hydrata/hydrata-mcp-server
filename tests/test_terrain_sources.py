@@ -1216,6 +1216,45 @@ def test_P9_the_shortest_wording_still_gives_the_coordinates_of_the_three_larges
         assert f"{n - 3} other" in say
 
 
+def _long_finding(n, new_ground=False, long_names=False):
+    f = _many_inflows(n)
+    f["inflow_area_km2"] = 557737.0
+    f["message"] = "x"
+    f.update(tiny_river_count=2, margin_river_count=3, downstream_river_count=4, direction_assumed_count=2,
+             suggested_box=[125.0, -19.0, 128.0, -17.0], suggested_box_area_km2=31308.0,
+             suggested_box_limits={"state": "ok"})
+    for i, x in enumerate(f["flagged_inflows"]):
+        if new_ground:
+            x["new_ground_km2"] = 900.0 - i
+            x["river_area_km2"] = 50000.0 - i * 100
+        if long_names:
+            x["name"] = "The Very Long Named River of the Upper Western Plateau Number %d" % i + " x" * 25
+    return f
+
+
+@pytest.mark.parametrize("n", [2, 3, 4, 14])
+def test_P9_the_shortest_wording_is_built_from_the_fields_when_new_ground_differs_from_the_size(n):
+    """TASK-4965 verifier: the later inflows were cut out of the sentence text, which broke when new ground differs from the size
+    ("Another: about 900 km² here).")."""
+    f = _long_finding(n, new_ground=True)
+    say = _words(f)
+    assert len(say) <= 1300, len(say)
+    for flagged in f["flagged_inflows"][:3]:
+        assert f"longitude {flagged['lon']:.4f}, latitude {flagged['lat']:.4f}" in say, say
+    assert not any(seg.startswith("Another") and "here)" in seg for seg in say.split(". ")), say
+    if n > 1:
+        assert "Another: about 899 km² of new ground at longitude 126.1000, latitude -18.0000." in say, say
+
+
+def test_P9_level_two_never_exceeds_1300_characters_with_14_long_named_inflows():
+    f = _long_finding(14, new_ground=True, long_names=True)
+    f.update(entering_river_count=20, interest=[1, 2, 3, 4], interest_unresolved_count=5, upstream_partial_coverage_count=3,
+             unlocated_river_count=2, tiny_river_count=40)
+    say = _words(f)
+    assert len(say) <= 1300, len(say)
+    assert "If not, I can fetch" in say  # the offer stays whole
+
+
 def test_D6_with_an_interest_every_sentence_names_its_box_and_there_is_one_caveat():
     f = dict(_many_inflows(2, True), tiny_river_count=1, direction_assumed_count=1, upstream_partial_coverage_count=1)
     say = _words(f)

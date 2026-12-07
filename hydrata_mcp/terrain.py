@@ -938,6 +938,17 @@ def _inflow_short(x: dict, box_label: str = "the box", coords: bool = True, name
     return f"{name} drains about {_km2_text(km2) if km2 is not None else 'a large area'}{where}."
 
 
+def _inflow_tiny(x: dict, box_label: str = "the box") -> str:
+    """The shortest form of a flagged inflow after the first: its figure and its crossing, built from the fields (never by
+    cutting the longer sentence)."""
+    lon, lat = _num(x.get("lon")), _num(x.get("lat"))
+    if lon is None or lat is None:
+        return ""
+    km2, _size, differs = _new_and_size(x)
+    what = _km2_text(km2) if km2 is not None else "a large area"
+    return f"Another: about {what}{' of new ground' if differs else ''} at longitude {lon:.4f}, latitude {lat:.4f}."
+
+
 def _reentry_words(counted: list[dict], box_label: str) -> str:
     """The counted rivers whose water had already been in the box: only the ground that joined it outside is new."""
     again = [r for r in counted if r.get("reentry")]
@@ -975,6 +986,10 @@ def _catchment_words(finding, fetched: bool = False) -> str:
             text = body + offer
             if len(text) <= _LIMIT:
                 break
+        if len(text) > _LIMIT:  # the last resort: the offer stays whole, the body is cut at a word (TASK-4965)
+            room = max(200, _LIMIT - len(offer) - 1)
+            text = body[:room].rsplit(" ", 1)[0].rstrip(",;:") + "…" + offer
+            text = text[:_LIMIT]
         return text
     except Exception:  # noqa: BLE001 - words must never sink the tool
         return (
@@ -1166,11 +1181,8 @@ def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[st
     else:
         # the shortest level keeps the coordinates of all three; only the first keeps its river name (the others are "A river")
         inflow_words = [_inflow_short(x, box_label, coords=True, name=(level < 2 or i == 0)) for i, x in enumerate(named)]
-        if level == 2:  # the shortest: after the first, "Another: about N km² at longitude .., latitude .." (the figure and the crossing)
-            inflow_words = [
-                w if i == 0 or " drains about " not in w else "Another: about " + w.split(" drains about ", 1)[1]
-                for i, w in enumerate(inflow_words)
-            ]
+        if level == 2:  # the shortest: after the first, "Another: about N km² ... at longitude .., latitude .." built from the fields
+            inflow_words = [w if i == 0 else _inflow_tiny(x, box_label) for i, (w, x) in enumerate(zip(inflow_words, named))]
     inflow_words = [w for w in inflow_words if w]
     words += "".join(f" {w}" for w in inflow_words)
     if inflow_words and level == 2:
