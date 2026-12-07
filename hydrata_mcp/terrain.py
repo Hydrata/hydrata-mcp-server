@@ -741,7 +741,7 @@ def _reason_words(reason) -> str:
     )
 
 
-_EXTERNAL = "an external catchment from HydroSHEDS with a hydrograph (their own series or a constant flow)"
+_EXTERNAL = "an external catchment from HydroSHEDS with a hydrograph (your own series or a constant flow)"
 
 
 def _num(value, default=None):
@@ -1435,7 +1435,8 @@ async def list_terrain_sources(
         }
     step = _finding_next_step(finding, project_id)
     if step:
-        result["next_step"] = f"{result['next_step']} {step}" if result.get("next_step") else step
+        # the person's own terrain is offered first, then the source to fetch (TASK-4908 order)
+        result["next_step"] = f"{step} {result['next_step']}" if result.get("next_step") else step
     await _hand_back(result, project_id, summary, say, panel="inputs")
     return json.dumps(result, indent=2)
 
@@ -2592,7 +2593,7 @@ async def cancel_terrain_extension(
 EXTERNAL_CATCHMENTS_PATH = "/projects/{project_id}/external-catchments/"
 PROPOSED_STEP = (
     "Give the person ui_url. Do not build yet: once they accept it, its inflow still needs a flow, and only a person applies "
-    "it (their own series or a constant flow)."
+    "it (your own series or a constant flow)."
 )
 
 
@@ -2654,26 +2655,53 @@ async def propose_external_catchment(
             panel="catchments",
         )
         return json.dumps(result, indent=2)
-    detail = _sentence(reply.get("detail")) or f"HTTP {status}."
     code = reply.get("error_code")
     result = {"outcome": "refused", "http_status": status, "error_code": code, "hydrata_reply": reply}
-    if status == 409 and code == "ALREADY_PROPOSED":
+    _pick = (
+        "Read hydrata_reply and choose a river from its `entering_rivers`, or give the crossing's lon/lat, then try again; "
+        "tell the person what happened."
+    )
+    if status == 403:
+        words = "Only you can do that, in the browser, so I didn't propose anything."
+        result["next_step"] = "Tell the person; a person does this in the browser."
+    elif code == "ALREADY_PROPOSED" or status == 409:
+        words = "That river already has an external catchment waiting for you on the map."
         result["next_step"] = "Do not propose it again. Give the person ui_url: it is waiting for them on the map."
-    elif status == 503 or code == "CATCHMENT_CHECK_UNAVAILABLE":
+    elif code == "CATCHMENT_CHECK_UNAVAILABLE" or status == 503:
+        words = "Hydrata couldn't check your terrain's catchment just now, so nothing was proposed."
         result["next_step"] = (
             "Tell the person the check could not be read; try again in a moment, or ask for their own terrain."
         )
-    elif status == 403:
-        result["next_step"] = "Tell the person; a person does this in the browser."
-    else:
+    elif code == "NO_SUCH_ENTERING_RIVER":
+        words = "That river doesn't flow into your terrain, so I didn't propose anything."
+        result["next_step"] = _pick
+    elif code == "NOT_AN_INFLOW":
+        words = "That river doesn't bring water into your terrain, so I didn't propose anything."
         result["next_step"] = (
-            "Read hydrata_reply, choose a river from its `entering_rivers`, and tell the person what Hydrata said."
+            "Read hydrata_reply (its `why`), then choose another river from its `entering_rivers`; tell the person."
         )
+    elif code == "NO_SUCH_CROSSING":
+        words = "I couldn't find a river crossing at that spot, so I didn't propose anything."
+        result["next_step"] = _pick
+    elif code == "AMBIGUOUS_CROSSING":
+        words = "More than one river crosses at that spot, so I didn't propose anything yet."
+        result["next_step"] = _pick
+    elif code == "TERRAIN_BOX_UNKNOWN":
+        words = "Hydrata doesn't know the edges of your terrain yet, so nothing was proposed."
+        result["next_step"] = "Wait until the terrain is ready, then try again; tell the person what happened."
+    elif code == "NO_NEW_GROUND":
+        words = "That river doesn't add any ground beyond your terrain, so nothing was proposed."
+        result["next_step"] = (
+            "Read hydrata_reply and tell the person; choose another river from `entering_rivers` if one remains."
+        )
+    else:
+        words = "Hydrata couldn't propose that external catchment, so nothing was proposed."
+        result["next_step"] = "Read hydrata_reply and tell the person what Hydrata said, in plain words."
     await _hand_back(
         result,
         project_id,
         {"http_status": status, "error_code": code},
-        _clamp(f"{detail} Nothing was proposed."),
+        _clamp(words),
         panel="catchments",
     )
     return json.dumps(result, indent=2)

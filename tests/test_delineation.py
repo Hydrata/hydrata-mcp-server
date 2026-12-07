@@ -2205,3 +2205,16 @@ async def test_a_partial_catchment_warning_sends_the_agent_to_data_first_and_nev
     )
     assert "acknowledge" not in step.lower() and "only a person" in step
     assert "extend_terrain_to_catchment" not in data["say_to_user"]
+
+
+@respx.mock
+async def test_a_partial_catchment_step_is_kept_when_a_next_step_is_already_set(_server):
+    """TASK-4908: the catchment step is appended to a live-run step, not dropped."""
+    _mock_project()
+    full = _job("running", "full", runs_on="batch", elapsed_s=600)
+    doc = _doc(job=full)
+    doc["warnings"] = [{"code": "catchment_partial", "sentence": "x", "at_m": None, "catchments": [0]}]
+    respx.get(ONE).mock(return_value=httpx.Response(200, json=doc))
+    data = await _read(_server, timeout_seconds=0, wait_for_full_run=True)
+    step = data["next_step"]
+    assert "do not wait in a loop" in step and "own terrain" in step

@@ -1062,8 +1062,8 @@ async def get_delineation(
             result["token_refresh_pending"] = True
             result["next_step"] = TOKEN_REFRESH_NEXT_STEP.format(tool="get_delineation")
     partial = _partial_catchment_step(result, project_id, delineation_id)
-    if partial and not result.get("next_step"):
-        result["next_step"] = partial
+    if partial:
+        result["next_step"] = f"{result['next_step']} {partial}" if result.get("next_step") else partial
     summary = {
         "delineation_id": delineation_id,
         "phase": phase,

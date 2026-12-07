@@ -1525,3 +1525,52 @@ async def test_create_say_to_user_carries_no_agent_instruction(_server, interest
         args["interest"] = interest
     data = _tool_json(await _call_as_caller(_server, "create_terrain_from_source", args))
     await _assert_words_only(_server, data["say_to_user"], data.get("next_step"))
+
+
+# TASK-4908: a refusal speaks to the person; the server's agent-addressed detail never reaches say_to_user
+RAW_DETAIL = "Agent: reach_id 5 is not in entering_rivers; Choose another and call propose_external_catchment (ui_url)."
+
+
+@pytest.mark.parametrize(
+    "status,code,words",
+    [
+        (503, "CATCHMENT_CHECK_UNAVAILABLE", "couldn't check your terrain's catchment"),
+        (400, "NO_SUCH_ENTERING_RIVER", "doesn't flow into your terrain"),
+        (400, "NOT_AN_INFLOW", "doesn't bring water into your terrain"),
+        (400, "NO_SUCH_CROSSING", "couldn't find a river crossing"),
+        (400, "AMBIGUOUS_CROSSING", "More than one river crosses"),
+        (400, "TERRAIN_BOX_UNKNOWN", "doesn't know the edges of your terrain"),
+        (409, "ALREADY_PROPOSED", "already has an external catchment waiting for you"),
+        (400, "NO_NEW_GROUND", "doesn't add any ground"),
+        (403, None, "Only you can do that"),
+        (400, "SOMETHING_NEW", "couldn't propose that external catchment"),
+    ],
+)
+@respx.mock
+async def test_propose_external_catchment_refusals_speak_to_the_person(_server, status, code, words):
+    body = {"detail": RAW_DETAIL}
+    if code:
+        body["error_code"] = code
+    respx.post(EXTERNAL).mock(return_value=httpx.Response(status, json=body))
+    _project()
+    args = {"project_id": 1114, "reach_id": 5, "note": "x"}
+    data = _tool_json(await _call_as_caller(_server, "propose_external_catchment", args))
+    say = data["say_to_user"]
+    assert data["outcome"] == "refused" and words in say
+    for banned in ("reach_id", "entering_rivers", "ui_url", "Choose", "call ", RAW_DETAIL, "Agent"):
+        assert banned not in say
+    assert data["next_step"].strip()
+    assert data["hydrata_reply"]["detail"] == RAW_DETAIL
+
+
+@respx.mock
+async def test_list_next_step_offers_own_terrain_before_the_fetch_instruction(_server):
+    data = await _list(_server, REALISTIC)
+    step = data["next_step"]
+    assert step.index("own terrain") < step.index("call create_terrain_from_source")
+
+
+def test_external_catchment_offer_speaks_to_the_person():
+    from hydrata_mcp import terrain
+
+    assert "your own series" in terrain._EXTERNAL and "their own" not in terrain._EXTERNAL
