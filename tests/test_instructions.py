@@ -165,7 +165,10 @@ def test_instructions_v2_negative_control_the_duration_patterns_have_teeth():
 # needs a comment naming the task.
 # TASK-4922 (09-12-26): raised 11130 -> 12284 after folding main 9518b1e (epic 4882) into epic 4919; 4882's
 # terrain-extension guidance is added after the rules, which still open the text (263-1385).
-INSTRUCTIONS_LENGTH_CAP = 12284
+# TASK-5076 (epic 5069, 10-12-26): raised 12284 -> 12437 (+153) on folding main into epic 5069: one sentence that a
+# line across a big river includes the whole upstream catchment by default (relay upstream_included); the leave-out
+# rule was folded into the existing "never leave out" sentence to keep it short.
+INSTRUCTIONS_LENGTH_CAP = 12437
 SAFETY_RULES_FIRST_CHARS = 2000
 
 
