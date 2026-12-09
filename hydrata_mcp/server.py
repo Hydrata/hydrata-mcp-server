@@ -1,4 +1,4 @@
-"""Hydrata MCP Server — 29 hand-crafted tools for ANUGA flood simulation."""
+"""Hydrata MCP Server — hand-crafted tools for ANUGA flood simulation."""
 
 import hashlib
 import json

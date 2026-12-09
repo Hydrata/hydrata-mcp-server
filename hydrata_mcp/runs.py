@@ -438,6 +438,26 @@ async def _sww_summary(run_id, run) -> dict:
     return summary
 
 
+# TASK-4922 (epic 4919 D4): an ANUGA log runs to hundreds of KB and its errors are at the END, so get_run keeps the
+# tail, never the head. Lowering is fine; raising needs a comment naming the task.
+RUN_LOG_TAIL_BYTES = 8 * 1024
+
+
+def _tail_log(run: dict) -> None:
+    """Keep only the last RUN_LOG_TAIL_BYTES of `run["log"]` and say so: `log_truncated`, `log_bytes` (full size)."""
+    log = run.get("log")
+    if not isinstance(log, str):
+        run["log_truncated"] = False
+        run["log_bytes"] = 0
+        return
+    raw = log.encode("utf-8")
+    run["log_bytes"] = len(raw)
+    run["log_truncated"] = len(raw) > RUN_LOG_TAIL_BYTES
+    if run["log_truncated"]:
+        # errors="ignore" drops a multi-byte character the cut landed inside
+        run["log"] = raw[-RUN_LOG_TAIL_BYTES:].decode("utf-8", errors="ignore")
+
+
 # ---------------------------------------------------------------------------
 # Tool 6: get_run
 # ---------------------------------------------------------------------------
@@ -488,7 +508,9 @@ async def get_run(
     """
     data = _elide_presigned(await client.get(f"/runs/{run_id}/"))
     if isinstance(data, dict):
+        _tail_log(data)
         data["sww"] = await _sww_summary(run_id, data)
+        data["ui_url"] = data["sww"].get("ui_url")
         if data.get("status") == "complete":
             data.update(await _culvert_summary(run_id))
             stability = _stability_line(data)
