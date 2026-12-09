@@ -86,7 +86,8 @@ REQUIRED_V2 = {
     ],
     "3 states losses, basis and the depth's source": [
         "tell them the losses you applied and the basis of each rainfall series",
-        "initial and continuing losses only and never a runoff coefficient",
+        "the simulation applies no losses, so rain-on-grid takes rainfall after losses",
+        "never a runoff coefficient",
         "say where the design depth came from or that it is unverified",
     ],
     "4 says once that claude.ai will ask to allow each tool": [

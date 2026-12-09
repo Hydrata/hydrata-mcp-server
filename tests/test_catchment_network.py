@@ -330,7 +330,7 @@ async def test_get_sub_catchments_lists_the_sets_of_a_line(_server):
 @respx.mock
 async def test_get_sub_catchments_names_the_set_the_person_sees_and_adopting_carries(_server):
     """TASK-4600 (Gate 3 pre-walk F1): a newer agent draft never takes over the person's confirmed set; the list says which
-    set step 3 shows and adopt_catchments carries, and that the newer one waits beside it."""
+    set the Sub-catchments step shows and adopt_catchments carries, and that the newer one waits beside it."""
     newer = {
         "id": 8,
         "made_by_agent": True,
@@ -343,7 +343,7 @@ async def test_get_sub_catchments_names_the_set_the_person_sees_and_adopting_car
     assert data["line_set"]["sub_catchments_id"] == 7
     assert data["line_set"]["newer_sub_catchments_id"] == 8
     words = data["line_set"]["rule"]
-    assert "step 3" in words and "adopt_catchments" in words
+    assert "Sub-catchments step" in words and "adopt_catchments" in words
     assert "An agent made a draft set on 23-11-26." in data["say_to_user"]
     assert "confirm them again" not in words.lower()
 
@@ -503,7 +503,7 @@ STREAMS = {
 
 @respx.mock
 async def test_get_sub_catchments_gives_the_streams_a_divide_goes_on_and_marks_a_sub_catchment_with_none(_server):
-    """TASK-4575 (W12.9, D16): the streams step 3 draws (where a divide goes) are read the same way by an agent."""
+    """TASK-4575 (W12.9, D16): the streams the Sub-catchments step draws (where a divide goes) are read the same way by an agent."""
     respx.get(SET).mock(return_value=httpx.Response(200, json=_doc()))
     streams = respx.get(f"{SET}streams/").mock(return_value=httpx.Response(200, json=STREAMS))
     data = _tool_json(
@@ -1369,7 +1369,7 @@ async def test_get_sub_catchments_reads_a_diverted_point_its_diversion_link_fact
 async def test_get_sub_catchments_relays_diversions_changed_and_says_take_diversions_in(_server):
     doc = _diverted_doc(
         diversions_changed_since=True,
-        diversions_changed_sentence="Diversions changed in step 2.",
+        diversions_changed_sentence="Diversions changed under Catchments.",
         diversions_fix_sentence="Take the diversions in.",
         diversions_changed={"added": [[502, 501]], "removed": []},
         edits_not_made_again=[
@@ -1393,7 +1393,7 @@ async def test_get_sub_catchments_relays_diversions_changed_and_says_take_divers
         "sentence": "Up to 250,000 cells.",
     }
     say = data["say_to_user"]
-    assert "Diversions changed in step 2. Take the diversions in." in say
+    assert "Diversions changed under Catchments. Take the diversions in." in say
     assert "Merge two sub-catchments could not be made again: Those two no longer meet." in say
     # never a blocker: the read says nothing of holding the confirm
     assert "cannot be confirmed" not in say
