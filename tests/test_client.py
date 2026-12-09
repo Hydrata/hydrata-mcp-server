@@ -63,8 +63,13 @@ class TestPostErrorWrapping:
     @pytest.mark.asyncio
     async def test_timeout(self, client):
         respx.post(f"{BASE}/scenarios/1/run/").mock(side_effect=httpx.ReadTimeout("timed out"))
-        with pytest.raises(HydrataAPIError, match="timed out"):
+        # TASK-4921: a timed-out write may have landed; the message says to read before repeating.
+        with pytest.raises(HydrataAPIError, match="may have been applied") as exc:
             await client.post("/scenarios/1/run/", json={})
+        assert "timed out" in str(exc.value)
+        assert "read" in str(exc.value).lower()
+        assert "Try again shortly" not in str(exc.value)
+        assert exc.value.code == "UPSTREAM_TIMEOUT"
 
     @respx.mock
     @pytest.mark.asyncio

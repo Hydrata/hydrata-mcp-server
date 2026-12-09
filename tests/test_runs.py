@@ -67,6 +67,51 @@ class TestGetRun:
         assert json.loads(result)["duration"] == 120.5
 
 
+class TestGetRunLogTail:
+    """TASK-4922 (epic 4919 D4): get_run keeps the last 8 KB of the log (the errors are at the end)."""
+
+    @respx.mock
+    async def test_log_tail_keeps_the_end_and_says_so(self, _server):
+        log = "HEAD-MARKER " + "x" * 50_000 + " ERROR-AT-THE-END"
+        run = {"id": 11, "status": "error", "project": 42, "scenario": 7, "log": log}
+        respx.get(f"{BASE}/runs/11/").mock(return_value=httpx.Response(200, json=run))
+        respx.get(f"{BASE}/runs/11/sww/").mock(return_value=httpx.Response(200, json={"state": "not_kept"}))
+        respx.get(f"{BASE}/projects/42/").mock(return_value=httpx.Response(200, json={"id": 42, "base_map": 1525}))
+        data = json.loads(await _server.get_run(run_id=11))
+        assert len(data["log"].encode()) <= 8 * 1024
+        assert data["log"].endswith("ERROR-AT-THE-END") and "HEAD-MARKER" not in data["log"]
+        assert data["log_truncated"] is True
+        assert data["log_bytes"] == len(log.encode())
+        assert "/catalogue/#/map/1525" in data["ui_url"]
+
+    @respx.mock
+    async def test_log_tail_short_log_is_untouched(self, _server):
+        run = {"id": 12, "status": "complete", "log": "all fine"}
+        respx.get(f"{BASE}/runs/12/").mock(return_value=httpx.Response(200, json=run))
+        respx.get(f"{BASE}/runs/12/sww/").mock(return_value=httpx.Response(200, json={"state": "not_kept"}))
+        data = json.loads(await _server.get_run(run_id=12))
+        assert data["log"] == "all fine"
+        assert data["log_truncated"] is False and data["log_bytes"] == len("all fine")
+
+    @respx.mock
+    async def test_log_tail_multibyte_cut_stays_valid_text(self, _server):
+        log = "é" * 20_000  # 2 bytes each; an odd cut must not leave half a character
+        run = {"id": 13, "status": "error", "log": log}
+        respx.get(f"{BASE}/runs/13/").mock(return_value=httpx.Response(200, json=run))
+        respx.get(f"{BASE}/runs/13/sww/").mock(return_value=httpx.Response(200, json={"state": "not_kept"}))
+        data = json.loads(await _server.get_run(run_id=13))
+        assert len(data["log"].encode()) <= 8 * 1024 and set(data["log"]) == {"é"}
+        assert data["log_bytes"] == 40_000
+
+    @respx.mock
+    async def test_log_tail_null_log(self, _server):
+        run = {"id": 14, "status": "created", "log": None}
+        respx.get(f"{BASE}/runs/14/").mock(return_value=httpx.Response(200, json=run))
+        respx.get(f"{BASE}/runs/14/sww/").mock(return_value=httpx.Response(200, json={"state": "not_kept"}))
+        data = json.loads(await _server.get_run(run_id=14))
+        assert data["log"] is None and data["log_truncated"] is False and data["log_bytes"] == 0
+
+
 class TestCancelRun:
     @respx.mock
     async def test_cancel(self, _server):

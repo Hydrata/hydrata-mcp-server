@@ -292,8 +292,15 @@ class HydrataClient:
                 code="UPSTREAM_UNREACHABLE",
             )
         except httpx.TimeoutException:
+            if method.upper() == "GET":
+                raise HydrataAPIError(
+                    "Hydrata API request timed out after 30s. Try again shortly.", code="UPSTREAM_TIMEOUT"
+                )
+            # TASK-4921: a timed-out write may have landed server-side; "try again" invites duplicates.
             raise HydrataAPIError(
-                "Hydrata API request timed out after 30s. Try again shortly.", code="UPSTREAM_TIMEOUT"
+                "Hydrata API request timed out after 30s. The write may have been applied: read the object "
+                "(list or get it) to check before repeating it.",
+                code="UPSTREAM_TIMEOUT",
             )
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
