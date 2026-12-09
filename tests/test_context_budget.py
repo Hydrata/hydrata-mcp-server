@@ -15,6 +15,8 @@ CAP history:
   get_terrain_extension +1639, cancel_terrain_extension +1034), longer list_terrain_sources (+1960),
   create_terrain_from_source (+831), build_scenario (+642), list_open_items (+221), and instructions
   11130 -> 12284 chars (all after the four safety rules, which still sit at 263-1385).
+- TASK-4872 (10-12-26): raised 164506 -> 164954 (+448): the instructions' unknown-datum sentence (+199) and
+  "pass `unknown` or `unresolved: <note>`" on the three levels_datum arguments.
 """
 
 import json
@@ -23,7 +25,7 @@ import pytest
 
 from tests.helpers import reload_server
 
-CAP = 164506  # bytes: re-measured 09-12-26 on epic 4919 + epic 4882 (see CAP history above)
+CAP = 164954  # bytes: re-measured 10-12-26 for TASK-4872 (see CAP history above)
 
 
 async def _connect_payload_bytes(server) -> int:

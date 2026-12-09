@@ -165,7 +165,9 @@ def test_instructions_v2_negative_control_the_duration_patterns_have_teeth():
 # needs a comment naming the task.
 # TASK-4922 (09-12-26): raised 11130 -> 12284 after folding main 9518b1e (epic 4882) into epic 4919; 4882's
 # terrain-extension guidance is added after the rules, which still open the text (263-1385).
-INSTRUCTIONS_LENGTH_CAP = 12284
+# TASK-4872 (10-12-26): raised 12284 -> 12483 (+199): an AC of 4872 is that the instructions say "sources disagree
+# -> record unknown, quote geoid_separation, never estimate"; added in the TERRAIN paragraph, after the safety rules.
+INSTRUCTIONS_LENGTH_CAP = 12483
 SAFETY_RULES_FIRST_CHARS = 2000
 
 

@@ -3,7 +3,7 @@
 import json
 from typing import Annotated
 
-from ._common import _data, _tool, client
+from ._common import UNRESOLVED_NEXT_STEP, _data, _tool, client, unresolved_levels_words
 from ._helpers import _elide_presigned, _ui_url
 
 
@@ -44,12 +44,15 @@ async def get_project(
     if isinstance(data, dict):
         data = dict(data, ui_url=_ui_url(data.get("base_map")))
         data["levels_datum"] = levels = data.get("levels_datum") if isinstance(data.get("levels_datum"), dict) else None
+        separation = data.get("geoid_separation") if isinstance(data.get("geoid_separation"), dict) else None
         newest = await _newest_terrain(project_id)
-        say = _levels_sentence(levels, has_terrain=newest is not None)
+        say = _levels_sentence(levels, has_terrain=newest is not None, separation=separation)
         mismatch = (newest or {}).get("levels_datum_mismatch")
         if isinstance(mismatch, str) and mismatch:
             say += f" WARNING: {_data(mismatch)} Do not mix the two sets of heights."
             data["next_step"] = "Tell the person about the datum warning."
+        elif levels and levels.get("resolved") is False:
+            data["next_step"] = UNRESOLVED_NEXT_STEP
         elif not levels:
             data["next_step"] = "Ask the person which datum their levels are in" + (
                 ", and record their answer with set_levels_datum." if newest is not None else "."
@@ -58,7 +61,7 @@ async def get_project(
     return json.dumps(_elide_presigned(data), indent=2)
 
 
-def _levels_sentence(levels, has_terrain: bool = False) -> str:
+def _levels_sentence(levels, has_terrain: bool = False, separation: dict | None = None) -> str:
     """TASK-4118: the project's levels datum in one sentence for the user.
 
     TASK-4376: once the project has its terrain the answer is recorded with set_levels_datum (get_terrain says
@@ -67,6 +70,8 @@ def _levels_sentence(levels, has_terrain: bool = False) -> str:
     """
     if not levels:
         return "No levels datum is recorded for this project."
+    if levels.get("resolved") is False:  # TASK-4872
+        return unresolved_levels_words(levels, separation)
     who = f", declared by {_data(str(levels['declared_by']))}" if levels.get("declared_by") else ""
     return f"The user's levels are on {_data(str(levels.get('label') or levels.get('datum')))}{who}."
 
