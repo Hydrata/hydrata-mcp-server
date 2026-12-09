@@ -163,7 +163,9 @@ def test_instructions_v2_negative_control_the_duration_patterns_have_teeth():
 # must open the text. Measured on 05-12-26 before the move: say_to_user 5692, CONSENT_REQUIRED 6078,
 # UNREVIEWED_INPUTS 6510, untrusted-data 10855 of 11130. Lowering the cap or the limit is fine; raising either
 # needs a comment naming the task.
-INSTRUCTIONS_LENGTH_CAP = 11130
+# TASK-4922 (09-12-26): raised 11130 -> 12284 after folding main 9518b1e (epic 4882) into epic 4919; 4882's
+# terrain-extension guidance is added after the rules, which still open the text (263-1385).
+INSTRUCTIONS_LENGTH_CAP = 12284
 SAFETY_RULES_FIRST_CHARS = 2000
 
 
