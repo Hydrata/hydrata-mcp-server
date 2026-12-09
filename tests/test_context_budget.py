@@ -18,6 +18,8 @@ CAP history:
 - TASK-5076 (10-12-26): raised 164506 -> 164659 (+153) on folding main into epic 5069. Added: one instructions sentence
   (a line across a big river includes the whole upstream catchment by default; relay upstream_included). No tool
   description grew.
+- TASK-4872 (10-12-26): raised 164659 -> 165107 (+448, on top of 5076): the instructions' unknown-datum sentence (+199) and
+  "pass `unknown` or `unresolved: <note>`" on the three levels_datum arguments.
 """
 
 import json
@@ -26,7 +28,7 @@ import pytest
 
 from tests.helpers import reload_server
 
-CAP = 164659  # bytes: re-measured 10-12-26 on main + epic 5069 (see CAP history above)
+CAP = 165107  # bytes: re-measured 10-12-26 on main (5076) + TASK-4872 (see CAP history above)
 
 
 async def _connect_payload_bytes(server) -> int:

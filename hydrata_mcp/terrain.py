@@ -9,7 +9,7 @@ from typing import Annotated
 from fastmcp.exceptions import ToolError
 from pydantic import Field, WrapValidator
 
-from ._common import DATA_CLOSE, DATA_OPEN, _data, _tool, client
+from ._common import DATA_CLOSE, DATA_OPEN, UNRESOLVED_NEXT_STEP, _data, _tool, client, unresolved_levels_words
 from ._helpers import (
     POLL_DEFAULT_TIMEOUT_SECONDS,
     _alternate,
@@ -173,7 +173,7 @@ async def finalize_terrain_upload(
         "The datum the PERSON'S levels (study, survey, tailwater) are on, e.g. `AHD`, "
         "`NAVD88`, `Ordnance Datum Newlyn` or an EPSG vertical code (`EPSG:5711`). A project fact, "
         "separate from the terrain's own datum. Pass it when the user told you; if they did not, "
-        "ask them, do not guess.",
+        "ask them, do not guess. Sources disagree or unknown: pass `unknown` or `unresolved: <note>`, never a pick.",
     ] = "",
     convert_to_egm2008: Annotated[
         bool,
@@ -534,6 +534,8 @@ async def get_terrain(
     summary["levels_datum"] = levels
     if mismatch:
         summary["levels_datum_mismatch"] = mismatch
+    separation = record.get("geoid_separation") if isinstance(record.get("geoid_separation"), dict) else None
+    summary["geoid_separation"] = separation
     # TASK-4459 (epic 4445 W3.3, D11, D16): the import check's extrapolated ground. The agent reads the warning; the
     # marked ground's geometry is for the map, so it is not relayed. Leaving it out is a person's act on the map.
     record = _without_marked_ground(record)
@@ -569,6 +571,9 @@ async def get_terrain(
         if mismatch:
             say += f" WARNING: {_data(mismatch)} {DATUM_MIX_WORDS}"
             steps.append("Tell the person about the datum warning.")
+        elif levels is not None and levels.get("resolved") is False:
+            say += f" {unresolved_levels_words(levels, separation)}"
+            steps.append(UNRESOLVED_NEXT_STEP)
         elif levels is None:
             say += " The project has no levels datum yet."
             steps.append(
@@ -613,7 +618,7 @@ async def set_levels_datum(
     levels_datum: Annotated[
         str,
         "The datum the PERSON'S levels (study, survey, tailwater) are on, in their words: `AHD`, `NAVD88`, "
-        "`Ordnance Datum Newlyn`, or an EPSG vertical code such as `EPSG:5711`. Ask the user; never guess.",
+        "`Ordnance Datum Newlyn`, or an EPSG vertical code such as `EPSG:5711`. Ask the user; never guess. Sources disagree or unknown: pass `unknown` or `unresolved: <note>`, never a pick.",
     ],
 ) -> str:
     """Record which height datum the user's own levels are on, for a project that already has its terrain.
@@ -634,7 +639,12 @@ async def set_levels_datum(
     recorded = result.get("levels_datum") if isinstance(result.get("levels_datum"), dict) else None
     mismatch = result.get("levels_datum_mismatch") if isinstance(result.get("levels_datum_mismatch"), str) else None
     name = (recorded or {}).get("label") or (recorded or {}).get("datum") or levels
-    say = f"Recorded: your levels are on {_data(str(name))} (project {project_id})."
+    if (recorded or {}).get("resolved") is False:
+        separation = result.get("geoid_separation") if isinstance(result.get("geoid_separation"), dict) else None
+        say = f"Recorded (project {project_id}): {unresolved_levels_words(recorded, separation)}"
+        result["next_step"] = UNRESOLVED_NEXT_STEP
+    else:
+        say = f"Recorded: your levels are on {_data(str(name))} (project {project_id})."
     if mismatch:
         say += f" WARNING: {_data(mismatch)} {DATUM_MIX_WORDS}"
         result["next_step"] = "Tell the person about the datum warning."
@@ -1547,7 +1557,7 @@ async def create_terrain_from_source(
         str,
         "REQUIRED. The datum the PERSON'S levels (study, survey, tailwater) are on: `AHD`, `NAVD88`, "
         "`Ordnance Datum Newlyn`, or an EPSG vertical code such as `EPSG:5711`. Ask the user; "
-        "never guess. Recorded on the project, NOT as the terrain's own datum.",
+        "never guess. Recorded on the project, NOT as the terrain's own datum. Sources disagree or unknown: pass `unknown` or `unresolved: <note>`, never a pick.",
     ],
     title: Annotated[str, "Terrain title (default: the source name and box)"] = "",
     interest: Annotated[

@@ -235,7 +235,9 @@ mcp = FastMCP(
         "for a client that can). Ask the user which height datum their levels are in, and "
         "pass the answer as levels_datum on create_terrain_from_source (it is required): that is the "
         "datum of the person's levels, a project fact (for a project whose terrain already exists, record it with "
-        "set_levels_datum). vertical_datum_declared stays the terrain's own "
+        "set_levels_datum). If their sources disagree or they do not know, record `unknown` (do not pick one) and "
+        "quote geoid_separation from get_project or get_terrain (EGM2008 vs ellipsoid, signed); never estimate an "
+        "offset. vertical_datum_declared stays the terrain's own "
         "datum (an uploaded DEM's, on finalize_terrain_upload); never put the person's levels there. "
         "Only when the user says a terrain's heights are on the ellipsoid (raw GPS or satellite heights), shift "
         "them to EGM2008: convert_to_egm2008=true on finalize_terrain_upload, or convert_terrain_datum for a "
@@ -525,3 +527,20 @@ def _tool(name: str):
         return fn
 
     return decorate
+
+
+# TASK-4872: an unresolved levels datum is said as unresolved, with the platform's geoid separation, never a guess.
+UNRESOLVED_NEXT_STEP = (
+    "Do not pick a datum or estimate an offset; when the person settles which datum their levels are on, record it "
+    "with set_levels_datum."
+)
+
+
+def unresolved_levels_words(levels: dict, separation: dict | None) -> str:
+    """One or two sentences for an unresolved levels datum, quoting Hydrata's geoid separation when it has one."""
+    note = levels.get("note")
+    words = "The datum of your levels is recorded as unresolved" + (f" ({_data(str(note))})." if note else ".")
+    sentence = (separation or {}).get("sentence")
+    if isinstance(sentence, str) and sentence:
+        words += f" {sentence} That is the size of the difference if your levels are ellipsoidal rather than EGM2008."
+    return words
