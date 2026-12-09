@@ -165,9 +165,12 @@ def test_instructions_v2_negative_control_the_duration_patterns_have_teeth():
 # needs a comment naming the task.
 # TASK-4922 (09-12-26): raised 11130 -> 12284 after folding main 9518b1e (epic 4882) into epic 4919; 4882's
 # terrain-extension guidance is added after the rules, which still open the text (263-1385).
-# TASK-4872 (10-12-26): raised 12284 -> 12483 (+199): an AC of 4872 is that the instructions say "sources disagree
-# -> record unknown, quote geoid_separation, never estimate"; added in the TERRAIN paragraph, after the safety rules.
-INSTRUCTIONS_LENGTH_CAP = 12483
+# TASK-5076 (epic 5069, 10-12-26): raised 12284 -> 12437 (+153) on folding main into epic 5069: one sentence that a
+# line across a big river includes the whole upstream catchment by default (relay upstream_included); the leave-out
+# rule was folded into the existing "never leave out" sentence to keep it short.
+# TASK-4872 (10-12-26): +199 on top of 5076: an AC of 4872 is that the instructions say "sources disagree -> record
+# unknown, quote geoid_separation, never estimate"; added in the TERRAIN paragraph, after the safety rules.
+INSTRUCTIONS_LENGTH_CAP = 12636
 SAFETY_RULES_FIRST_CHARS = 2000
 
 

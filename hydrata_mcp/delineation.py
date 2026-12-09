@@ -339,6 +339,12 @@ def _result(doc: dict) -> dict:
         # out (a draft) as the API's sentence (null: the line has none)
         "adopt_sub_catchments": doc.get("adopt_sub_catchments"),
         "omitted": OMITTED,
+        # TASK-5069: the upstream catchments of the rivers entering the line's catchments, the API's lists as they are
+        "upstream_included": doc.get("upstream_included") or [],
+        "upstream_left_out": doc.get("upstream_left_out") or [],
+        "upstream_waiting": doc.get("upstream_waiting") or [],
+        "in_terrain_area_km2": doc.get("in_terrain_area_km2"),
+        "total_area_km2": doc.get("total_area_km2"),
     }
     shown = doc.get("shown_result")
     if shown:
@@ -462,6 +468,46 @@ def _lapse_sentence(doc: dict) -> str | None:
     return sentence if isinstance(sentence, str) and sentence else None
 
 
+def _km2(value) -> str:
+    return f"{value:,.0f}" if isinstance(value, (int, float)) and not isinstance(value, bool) else "unknown"
+
+
+def _upstream_name(item: dict) -> str:
+    return _data(str(item.get("river") or "a mapped river"))
+
+
+def _upstream_words(doc: dict) -> str:
+    """TASK-5076: the upstream catchments a line takes in by default, who decided and how a person leaves one out. An agent
+    never leaves one out or includes it again: the API refuses an agent key."""
+    included = [i for i in doc.get("upstream_included") or [] if isinstance(i, dict)]
+    left_out = [i for i in doc.get("upstream_left_out") or [] if isinstance(i, dict)]
+    waiting = [i for i in doc.get("upstream_waiting") or [] if isinstance(i, dict)]
+    out = []
+    if included:
+        names = "; ".join(
+            f"{_upstream_name(i)}, {_km2(i.get('area_km2'))} km2 "
+            f"({'decided' if i.get('by_default') else 'included'} by {_data(str(i.get('by') or 'unknown'))})"
+            for i in included
+        )
+        lead = "Included upstream by default" if all(i.get("by_default") for i in included) else "Included upstream"
+        out.append(
+            f"{lead}: {names}. The whole catchment is {_km2(doc.get('total_area_km2'))} km2: "
+            f"{_km2(doc.get('in_terrain_area_km2'))} km2 in the terrain plus the upstream catchment. Only a person leaves "
+            "it out, with a reason, in the map or with the leave-out route (POST .../external-catchments/<id>/leave-out/); "
+            "you never leave it out or include it again."
+        )
+    for i in left_out:
+        out.append(
+            f"Left out upstream: {_upstream_name(i)}, {_km2(i.get('area_km2'))} km2, by {_data(str(i.get('by') or 'unknown'))}"
+            f" (reason: {_data(str(i.get('reason') or 'none given'))}). Only a person includes it again."
+        )
+    for i in waiting:
+        out.append(
+            f"Upstream catchment not yet decided: {_upstream_name(i)}, {_km2(i.get('area_km2'))} km2. A person decides it."
+        )
+    return " ".join(out)
+
+
 def _read_words(doc: dict, result: dict, ticks: str | None = None) -> list[str]:
     line, tally = doc.get("line") or {}, doc.get("tally") or {}
     shown = doc.get("shown_result") or {}
@@ -486,6 +532,9 @@ def _read_words(doc: dict, result: dict, ticks: str | None = None) -> list[str]:
     sides = _sides_words(doc)
     if sides:
         parts.append(sides)
+    upstream = _upstream_words(doc)
+    if upstream:
+        parts.append(upstream)
     parts.append(_who(doc))
     adopted = _adopted_words(result.get("adopted_layer"))
     if adopted:
