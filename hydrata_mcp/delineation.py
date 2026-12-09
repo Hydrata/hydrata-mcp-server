@@ -485,11 +485,13 @@ def _upstream_words(doc: dict) -> str:
     out = []
     if included:
         names = "; ".join(
-            f"{_upstream_name(i)}, {_km2(i.get('area_km2'))} km2 (decided by {_data(str(i.get('by') or 'unknown'))})"
+            f"{_upstream_name(i)}, {_km2(i.get('area_km2'))} km2 "
+            f"({'decided' if i.get('by_default') else 'included'} by {_data(str(i.get('by') or 'unknown'))})"
             for i in included
         )
+        lead = "Included upstream by default" if all(i.get("by_default") for i in included) else "Included upstream"
         out.append(
-            f"Included upstream by default: {names}. The whole catchment is {_km2(doc.get('total_area_km2'))} km2: "
+            f"{lead}: {names}. The whole catchment is {_km2(doc.get('total_area_km2'))} km2: "
             f"{_km2(doc.get('in_terrain_area_km2'))} km2 in the terrain plus the upstream catchment. Only a person leaves "
             "it out, with a reason, in the map or with the leave-out route (POST .../external-catchments/<id>/leave-out/); "
             "you never leave it out or include it again."

@@ -2267,6 +2267,7 @@ UPSTREAM = {
     "status": "accepted",
     "by": "engineer",
     "reason": None,
+    "by_default": True,
 }
 
 
@@ -2282,6 +2283,15 @@ async def test_get_delineation_reports_the_included_upstream_catchment_and_who_m
     assert "Included upstream by default" in say and "HYRIV_ID 7" in say and "17,931 km2" in say
     assert "17,933 km2" in say and "decided by" in say and "engineer" in say
     assert "Only a person leaves it out, with a reason" in say and "leave-out" in say
+
+
+@respx.mock
+async def test_get_delineation_does_not_say_by_default_for_an_upstream_catchment_a_person_included_again(_server):
+    _mock_project()
+    doc = _doc(upstream_included=[{**UPSTREAM, "by_default": False}], upstream_left_out=[], upstream_waiting=[])
+    respx.get(ONE).mock(return_value=httpx.Response(200, json=doc))
+    say = (await _read(_server, timeout_seconds=0))["say_to_user"]
+    assert "by default" not in say and "Included upstream: " in say and "included by engineer" in say
 
 
 @respx.mock
