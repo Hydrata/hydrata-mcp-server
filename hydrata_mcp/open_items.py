@@ -23,7 +23,7 @@ from fastmcp.exceptions import ToolError
 from ._common import _data, _tool, client
 from ._helpers import _hand_back
 
-KINDS = ("warning", "agent_built", "proposal")
+KINDS = ("warning", "agent_built", "proposal", "build_hold")
 WHO_DECIDES = {
     "warning": (
         "A warning is advice: it never holds a confirm. The person dismisses it on the map, or leaves it. An agent may "
@@ -31,12 +31,18 @@ WHO_DECIDES = {
     ),
     "agent_built": "Built by an agent: it waits until a person accepts it on the map with one click.",
     "proposal": "An agent's proposal: nothing changes until a person accepts it on the map.",
+    "build_hold": (
+        "A build is held (TASK-4895): a person records 'model part of the catchment' with a reason; "
+        "an inflow at each crossing also clears it"
+    ),
 }
 OPEN_ITEMS_RULE = (
     "Relay these to the user with the link. Warnings are advice and never hold a confirm. What an agent built and an "
     "agent's proposals wait for a person's one click on the map. No tool accepts or rejects them, and Hydrata refuses "
     "an agent key that tries (AGENT_KEY_SCOPE). An agent may dismiss a warning it has checked (dismiss_warning, with the "
-    "warning's subject_type, subject_id and fingerprint), under the person's grant."
+    "warning's subject_type, subject_id and fingerprint), under the person's grant. A build hold (kind build_hold) is "
+    "cleared by an inflow at each crossing, or by a person recording 'model part of the catchment' with a reason in the "
+    "Scenario panel; no tool does that, and Hydrata refuses an agent key that tries (AGENT_KEY_SCOPE)."
 )
 WARNING_SUBJECTS = (
     "delineation",
@@ -83,8 +89,10 @@ def _say(project_id, line_id, counts: dict) -> str:
         parts.append(_plural(counts["agent_built"], "thing an agent built", "things an agent built"))
     if counts["proposal"]:
         parts.append(_plural(counts["proposal"], "proposal", "proposals"))
+    if counts["build_hold"]:
+        parts.append(_plural(counts["build_hold"], "held build", "held builds"))
     listed = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
-    waiting = counts["agent_built"] + counts["proposal"]
+    waiting = counts["agent_built"] + counts["proposal"] + counts["build_hold"]
     tail = ""
     if waiting:
         tail = (
@@ -110,7 +118,8 @@ async def list_open_items(
     hold a confirm, and an agent may dismiss one it has checked (dismiss_warning, with the warning's `subject_type`,
     `subject_id` and `fingerprint` from here) under the person's grant. What an agent built and an agent's proposals wait
     for a person's one click on the map: no tool accepts or rejects them, and Hydrata refuses an agent key that tries.
-    Give the user the link. Read-only.
+    A held build (kind `build_hold`, subject_type `scenario`) is an entering river crossing the model boundary with no
+    inflow: add an inflow at each crossing, or a person records 'model part of the catchment' with a reason. Give the user the link. Read-only.
     """
     params = {"line_id": line_id} if line_id is not None else None
     doc = await client.get(f"/projects/{project_id}/engineering-decisions/", params=params)

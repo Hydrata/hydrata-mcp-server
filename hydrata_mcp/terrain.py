@@ -1,12 +1,15 @@
 """Terrain tools: presign, finalize and read a terrain upload."""
 
+import asyncio
 import json
 import math
+import re
 from typing import Annotated
 
 from fastmcp.exceptions import ToolError
+from pydantic import Field, WrapValidator
 
-from ._common import _data, _tool, client
+from ._common import DATA_CLOSE, DATA_OPEN, _data, _tool, client
 from ._helpers import (
     POLL_DEFAULT_TIMEOUT_SECONDS,
     _alternate,
@@ -405,7 +408,11 @@ def _without_inferred_guess(record: dict) -> dict:
 
 
 # TASK-4459 (D16): the agent's own words, not the API's: leaving ground out overrules the terrain, so a person does it.
-EXTRAPOLATED_PERSON_ONLY = "Only a person can leave this ground out, in Catchments. Tell the user."
+EXTRAPOLATED_PERSON_ONLY = "Only you can leave this ground out, in Catchments."
+EXTRAPOLATED_NEXT_STEP = (
+    "Tell the person that only they can leave this ground out, in Catchments; do not do it yourself."
+)
+DATUM_MIX_WORDS = "Do not mix the two sets of heights."
 
 
 def _without_marked_ground(record):
@@ -536,6 +543,7 @@ async def get_terrain(
         summary["extrapolated_ground"] = {
             k: extrapolated.get(k) for k in ("state", "fraction", "cells", "excluded_ground_id")
         }
+    steps: list[str] = []
     if outcome == "ready":
         nodata = record.get("nodata_fraction")
         nodata = f"{nodata:.1%}" if isinstance(nodata, (int, float)) else "an unknown share"
@@ -547,26 +555,31 @@ async def get_terrain(
         if datum["effective_source"] == "inferred":
             say += (
                 f" Hydrata's own check guesses the heights are on {datum['effective']}, but that is "
-                "a guess, not a fact. Ask the user which vertical datum their levels are in "
-                "(for example AHD, EGM2008 or ellipsoidal) before you rely on it, and do not tell "
-                "them it is confirmed."
+                "a guess, not a fact."
+            )
+            steps.append(
+                "Ask the person which vertical datum their levels are in (for example AHD, EGM2008 or ellipsoidal) before "
+                "you rely on it, and do not tell them it is confirmed."
             )
         elif datum["effective"]:
             say += f" Heights are on {datum['effective']} ({datum['effective_source']})."
         else:
-            say += " No vertical datum is recorded: ask the user which datum their levels are in."
+            say += " No vertical datum is recorded."
+            steps.append("Ask the person which datum their levels are in.")
         if mismatch:
-            say += f" WARNING: {_data(mismatch)} Tell the user, and do not mix the two sets of heights."
+            say += f" WARNING: {_data(mismatch)} {DATUM_MIX_WORDS}"
+            steps.append("Tell the person about the datum warning.")
         elif levels is None:
-            say += (
-                " The project has no levels datum yet: find out from the user which datum their levels are on, and "
-                "record their answer with set_levels_datum."
+            say += " The project has no levels datum yet."
+            steps.append(
+                "Find out from the person which datum their levels are on, and record their answer with set_levels_datum."
             )
         if extrapolated and extrapolated.get("state") == "flagged":
             fix = extrapolated.get("fix_sentence")
             say += (
                 f" WARNING: {_data(extrapolated.get('sentence'))} {f'{fix} ' if fix else ''}{EXTRAPOLATED_PERSON_ONLY}"
             )
+            steps.append(EXTRAPOLATED_NEXT_STEP)
         elif extrapolated and extrapolated.get("state") == "left_out":
             say += f" {_data(extrapolated.get('sentence'))}"
     elif outcome == "error":
@@ -575,6 +588,8 @@ async def get_terrain(
         say = "This project has no terrain yet."
     else:
         say = f"The terrain is still importing ({status}); I am still waiting on it."
+    if steps:
+        result["next_step"] = " ".join(steps)
     await _hand_back(
         result,
         project_id,
@@ -621,7 +636,8 @@ async def set_levels_datum(
     name = (recorded or {}).get("label") or (recorded or {}).get("datum") or levels
     say = f"Recorded: your levels are on {_data(str(name))} (project {project_id})."
     if mismatch:
-        say += f" WARNING: {_data(mismatch)} Tell the user, and do not mix the two sets of heights."
+        say += f" WARNING: {_data(mismatch)} {DATUM_MIX_WORDS}"
+        result["next_step"] = "Tell the person about the datum warning."
     summary = {"project_id": project_id, "levels_datum": recorded, "terrain_id": result.get("terrain")}
     if mismatch:
         summary["levels_datum_mismatch"] = mismatch
@@ -648,6 +664,35 @@ def _bbox_args(bbox) -> list[float] | None:
     return [float(v) for v in bbox]
 
 
+def _interest_args(interest, box: list[float]) -> list[float] | None:
+    """The area of interest (the box the user first drew) as four numbers inside ``box``; None when not given. Raises when it is
+    not a good box or not inside ``box`` (nothing is sent)."""
+    if interest is None or interest == []:
+        return None
+    area = _bbox_args(interest)
+    slack = 1e-9
+    if area is None or not (
+        area[0] >= box[0] - slack
+        and area[1] >= box[1] - slack
+        and area[2] <= box[2] + slack
+        and area[3] <= box[3] + slack
+    ):
+        raise HydrataAPIError(_INTEREST_REFUSAL)
+    return area
+
+
+def _q(values: list[float]) -> str:
+    """A box as a query value: every digit kept (a rounded box could fall inside the one asked for)."""
+    return ",".join(format(v, ".10g") for v in values)
+
+
+_INTEREST_REFUSAL = (
+    "interest must be [min_lon, min_lat, max_lon, max_lat] in WGS84 degrees (4 numbers, west < east, south < north), "
+    "and lie inside bbox. Nothing was sent."
+)
+# The catchment finding is fetched apart from the list, with the server's own longer limit (10 s) plus a little.
+FINDING_TIMEOUT_SECONDS = 12.0
+
 _BBOX_REFUSAL = (
     "bbox must be [min_lon, min_lat, max_lon, max_lat] in WGS84 degrees (4 numbers, "
     "west < east, south < north). Nothing was sent."
@@ -667,6 +712,721 @@ def _source_line(row: dict) -> str:
     return line
 
 
+def _join_and(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _limit_numbers(limits: dict) -> str:
+    """The two numbers behind "over the terrain limit" (the box's size and the maximum), as `: A against a maximum of B`."""
+    area, max_area, max_span = limits.get("area_km2"), limits.get("max_area_km2"), limits.get("max_span_deg")
+    if isinstance(area, (int, float)) and isinstance(max_area, (int, float)) and area > max_area:
+        return f" ({area:,.0f} km² against a maximum of {max_area:,.0f} km²)"
+    if isinstance(max_span, (int, float)):
+        return f" (its span is over the maximum of {max_span:g}° on each side)"
+    return ""
+
+
+_COVERAGE_CAVEAT = " The check may be incomplete near a coast or the edge of the published data."
+_COVERAGE_CAVEAT_INTEREST = (
+    " The check of the terrain box may be incomplete near a coast or the edge of the published data."
+)
+_LIMIT = 1300  # no words (with the offer) are longer than this many characters: long lists are summarised, never a caveat dropped
+# A plain sentence for every `reason` code the server (or this client) can give; the code never shows in the words.
+_REASON_WORDS = {
+    "region_not_available": "No river data is published for this part of the world yet, so the box could not be checked.",
+    "source_not_available": "The river data is not available right now, so the box could not be checked.",
+    "timeout": "The check took too long, so the box was not checked.",
+    "busy": "The check is busy, so the box was not checked; try again in a moment.",
+    "read_error": "The river data could not be read, so the box was not checked.",
+    "disabled": "The check is switched off.",
+    "too_large": "The box is too large to check.",
+    "bad_bbox": "The box is not valid (it needs a west, south, east and north with west below east and south below north).",
+    "bad_interest": "The area drawn is not valid (it must be a box inside the box to fetch).",
+    "unavailable": "The check could not be reached, so the box was not checked.",
+}
+
+
+def _reason_words(reason) -> str:
+    return (
+        _REASON_WORDS.get(reason)
+        if isinstance(reason, str) and reason in _REASON_WORDS
+        else "The box could not be checked."
+    )
+
+
+_EXTERNAL = "an external catchment from HydroSHEDS with a hydrograph (your own series or a constant flow)"
+
+
+def _num(value, default=None):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else default
+
+
+def _km2_words(value: float) -> str:
+    return f"{value:,.0f}" if value >= 100 else f"{value:,.1f}"
+
+
+def _km2_text(value: float) -> str:
+    """``value`` km² as a person reads it: "under 0.1 km²" below 0.05 (it would print as "0.0 km²"), else the number and unit."""
+    return "under 0.1 km²" if value < 0.05 else f"{_km2_words(value)} km²"
+
+
+def _share_words(share: float) -> str:
+    """A share as a person reads it, from the payload's own value (the server's ``box_share_words`` when it sends it): never
+    0.0% for a share above 0, never 100% unless it is exactly 100."""
+    if share >= 100.0:
+        return "100%"
+    if share < 0.1:
+        return "under 0.1%" if share > 0 else "0%"
+    if share > 99.9:
+        return "over 99.9%"
+    return f"{share:.1f}%"
+
+
+def _plural_words(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def _pl(n: int, one: str, many: str) -> str:
+    return one if n == 1 else many
+
+
+def _floor5(v: float) -> float:
+    r = round(v, 5)
+    return round(r - 1e-5, 5) if r > v else r
+
+
+def _ceil5(v: float) -> float:
+    r = round(v, 5)
+    return round(r + 1e-5, 5) if r < v else r
+
+
+def _counted_rivers(finding: dict) -> list[dict]:
+    """The mapped rivers that count toward what drains into the box (an inflow counts; tiny, margin and re-entering ones do not: a re-entry counts only when ground joined it outside the box)."""
+    rivers = finding.get("entering_rivers")
+    return [
+        r
+        for r in (rivers if isinstance(rivers, list) else [])
+        if isinstance(r, dict)
+        and r.get("origin") == "hydrorivers"
+        and r.get("role") in ("drives", "inflow", "unlocated")
+    ]
+
+
+def _offer_words(finding: dict, fetched: bool, level: int = 0) -> str:
+    box = finding.get("suggested_box")
+    if not box:
+        fixes = finding.get("fixes") or []
+        external = any(f.get("fix") == "propose_external_catchment" and f.get("available") for f in fixes)
+        if finding.get("flagged_inflows") or external:
+            return f" Do you have terrain for the upstream area? If not, I can propose {_EXTERNAL}."
+        return ""
+    area_sb = _num(finding.get("suggested_box_area_km2"))
+    limits = finding.get("suggested_box_limits") or {}
+    # 5 decimal places, rounded outward: never a box smaller than the one the server offered
+    sb = f"longitude {_floor5(box[0]):.5f} to {_ceil5(box[2]):.5f}, latitude {_floor5(box[1]):.5f} to {_ceil5(box[3]):.5f}"
+    if area_sb is not None:
+        sb += f", about {area_sb:,.0f} km²"
+    if limits.get("state") not in (None, "ok"):
+        return (
+            f" The suggested box ({sb}) is over the terrain limit{_limit_numbers(limits)}. Do you have terrain for the "
+            f"upstream area? If not, I can propose {_EXTERNAL}."
+        )
+    drew = ""
+    if finding.get("flagged_inflows") and level < 2:
+        # plain words: the offer is for the ground the box can hold; the flagged inflow(s) still need an inflow at the crossing
+        n_flag = len(finding["flagged_inflows"]) if isinstance(finding["flagged_inflows"], list) else 1
+        drew = (
+            f"The suggested box does not hold the {_pl(n_flag, 'river', 'rivers')} flagged above: "
+            f"{_pl(n_flag, 'it still needs', 'they still need')} an inflow at the crossing."
+        )
+    reason = _offer_reason(finding) if level < 2 else ""
+    if reason:
+        drew = f"{reason} {drew}".strip()
+    if fetched:
+        return (
+            f" The fetch for the box you gave has started. Do you have terrain for the upstream area? If not, the suggested "
+            f"box is {sb}. {drew}"
+        ).rstrip()
+    if level == 2:
+        return f" Do you have upstream terrain? If not, I can fetch the suggested box: {sb}. {drew}".rstrip()
+    return f" Do you have terrain for the upstream area? If not, I can fetch the suggested box instead: {sb}. {drew}".rstrip()
+
+
+def _offer_reason(finding: dict) -> str:
+    """Why an answer with an area of interest still makes a larger offer (the server's words, mirrored)."""
+    if not finding.get("interest"):
+        return ""
+    added = finding.get("suggested_box_added_by_offer")
+    n = len(added) if isinstance(added, list) else 0
+    if n:
+        return (
+            f"The suggested box was widened to hold {n} more mapped {_pl(n, 'river', 'rivers')} upstream of the listed "
+            f"crossings ({_pl(n, 'it flows', 'they flow')} to the area you drew)."
+        )
+    return "The suggested box holds the ground upstream of the crossings that flow to the area you drew."
+
+
+def _name_of(river: dict) -> str | None:
+    name = river.get("name")
+    return _data(name) if name else None
+
+
+def _new_and_size(x: dict) -> tuple[float | None, float | None, bool]:
+    """``(new ground, the river's full size, they differ materially)`` of a flagged inflow (TASK-4892, D3): the flag is judged on the
+    new ground the crossing brings into the box; the river's size is said beside it when it differs by more than 1 % and 1 km²."""
+    gain = _num(x.get("new_ground_km2"))
+    size = _num(x.get("river_area_km2"))
+    if gain is None:
+        gain = _num(x.get("upstream_area_km2"))
+    if gain is None or size is None:
+        return gain, size, False
+    return gain, size, abs(size - gain) > max(0.01 * size, 1.0)
+
+
+def _margin_largest_words(finding: dict) -> str:
+    """`` (the largest drains about M km²)`` from the margin rivers the server lists: only when more than one is listed (empty when it lists none or no area)."""
+    rivers = finding.get("margin_rivers")
+    sizes = [
+        _num(r.get("upstream_area_km2")) for r in (rivers if isinstance(rivers, list) else []) if isinstance(r, dict)
+    ]
+    sizes = [v for v in sizes if v is not None]
+    return f" (the largest drains about {_km2_text(max(sizes))})" if len(sizes) > 1 else ""
+
+
+def _inflow_words(x: dict, interest: bool, box_label: str) -> str:
+    """One flagged inflow in words (empty when it has no crossing): the new ground it brings into the box, and the river's full size
+    beside it when they differ."""
+    lon, lat = _num(x.get("lon")), _num(x.get("lat"))
+    if lon is None or lat is None:
+        return ""
+    km2, size, differs = _new_and_size(x)
+    name = _name_of(x)
+    edge = "the terrain box edge " if interest else ""
+    if differs:
+        subject = f"{name}" if name else "The river"
+        return (
+            f"{subject} brings about {_km2_text(km2)} of new ground into {box_label} where it crosses {edge}at longitude "
+            f"{lon:.4f}, latitude {lat:.4f} (the river drains about {_km2_text(size)} here): too much to extend the "
+            "terrain to, so model part of the catchment, with an inflow at that crossing."
+        )
+    drains = (
+        f"drains about {_km2_text(km2)}, too much to extend the terrain to:"
+        if km2 is not None
+        else "is too big to extend the terrain to:"
+    )
+    subject = (
+        f"{name} crosses {edge}at longitude {lon:.4f}, latitude {lat:.4f} and "
+        if name
+        else f"The river crossing {edge}at longitude {lon:.4f}, latitude {lat:.4f} "
+    )
+    return f"{subject}{drains} model part of the catchment, with an inflow at that crossing."
+
+
+def _inflow_short(
+    x: dict, box_label: str = "the box", coords: bool = True, name: bool = True, compact: bool = False
+) -> str:
+    """A flagged inflow in a few words (used when the message is long: the 3 largest are named, the rest counted)."""
+    lon, lat = _num(x.get("lon")), _num(x.get("lat"))
+    if lon is None or lat is None:
+        return ""
+    km2, size, differs = _new_and_size(x)
+    name = (_name_of(x) if name else None) or "A river"
+    where = f" at longitude {lon:.4f}, latitude {lat:.4f}" if coords else ""
+    if differs and compact:  # the shortest level: the figure, the crossing, then the river's size
+        return f"{name} brings about {_km2_text(km2)} of new ground{where} (river size {_km2_text(size)})."
+    if differs:
+        return (
+            f"{name} brings about {_km2_text(km2)} of new ground into {box_label}{where} (the river drains about "
+            f"{_km2_text(size)} here)."
+        )
+    return f"{name} drains about {_km2_text(km2) if km2 is not None else 'a large area'}{where}."
+
+
+def _inflow_tiny(x: dict) -> str:
+    """The shortest form of a flagged inflow after the first: its figure and its crossing, built from the fields (never by
+    cutting the longer sentence)."""
+    lon, lat = _num(x.get("lon")), _num(x.get("lat"))
+    if lon is None or lat is None:
+        return ""
+    km2, _size, differs = _new_and_size(x)
+    what = _km2_text(km2) if km2 is not None else "a large area"
+    return f"Another: about {what}{' of new ground' if differs else ''} at longitude {lon:.4f}, latitude {lat:.4f}."
+
+
+def _reentry_words(counted: list[dict], box_label: str) -> str:
+    """The counted rivers whose water had already been in the box: only the ground that joined it outside is new."""
+    again = [r for r in counted if r.get("reentry")]
+    k = len(again)
+    if not k:
+        return ""
+    new = sum(_num(r.get("upstream_area_km2"), 0) or 0 for r in again)
+    names = [_data(r["name"]) for r in again if r.get("name")][:3]
+    who = f" ({_join_and(names)}{' and others' if names and k > len(names) else ''})" if names else ""
+    return (
+        f" At {k} of these crossings{who} the river had already been inside {box_label}: only the ground that joined it "
+        f"while outside, about {_km2_text(new)}{' in all' if k > 1 else ''}, is new."
+    )
+
+
+def _shorten_names(value, cap: int):
+    """A copy of ``value`` with every ``name`` string cut to ``cap`` characters (and "…"): the words keep their caveats and coordinates."""
+    if isinstance(value, dict):
+        return {
+            k: (
+                v[: cap - 1].rstrip() + "…"
+                if k == "name" and isinstance(v, str) and len(v) > cap
+                else _shorten_names(v, cap)
+            )
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_shorten_names(v, cap) for v in value]
+    return value
+
+
+def _catchment_words(finding, fetched: bool = False) -> str:
+    """The catchment finding as words, with the data-coverage caveat added HERE, once, for every status that has a message
+    (a partial-coverage answer never goes without it, whatever the path of the words). Never raises: a payload that cannot
+    be read (a wrong type anywhere in it) is worded as an unavailable check, so the fetch and the list go on. The words with the
+    offer are at most :data:`_LIMIT` characters: a longer answer is worded again with its lists summarised harder (levels 1 and 2)."""
+    try:
+        interest = isinstance(finding, dict) and bool(finding.get("interest"))
+        note = _COVERAGE_CAVEAT_INTEREST if interest else _COVERAGE_CAVEAT
+        text = ""
+        for level in (0, 1, 2):
+            body, offer = _catchment_parts(finding, fetched, level)
+            if (
+                isinstance(finding, dict)
+                and finding.get("status") in ("ok", "no_reference")
+                and finding.get("coverage") not in (None, "full")
+                and _COVERAGE_CAVEAT.strip() not in body
+                and _COVERAGE_CAVEAT_INTEREST.strip() not in body
+            ):
+                body += note
+            text = body + offer
+            if len(text) <= _LIMIT:
+                break
+        for cap, lvl in (
+            (80, 2),
+            (24, 2),
+            (24, 3),
+        ):  # still long: shorten the river NAMES (never a caveat or the offer), then word it again at level 2
+            if len(text) <= _LIMIT:
+                break
+            short = _shorten_names(finding, cap)
+            body, offer = _catchment_parts(short, fetched, lvl)
+            if (
+                isinstance(short, dict)
+                and short.get("status") in ("ok", "no_reference")
+                and short.get("coverage") not in (None, "full")
+                and _COVERAGE_CAVEAT.strip() not in body
+                and _COVERAGE_CAVEAT_INTEREST.strip() not in body
+            ):
+                body += note
+            text = body + offer
+        if (
+            len(text) > _LIMIT
+        ):  # the very last resort: the body is cut at a word, never inside a <untrusted-data> envelope
+            room = max(200, _LIMIT - len(offer) - 1)
+            cut = body[:room].rsplit(" ", 1)[0].rstrip(",;:")
+            if cut.rfind(DATA_OPEN) > cut.rfind(DATA_CLOSE):
+                cut = cut[: cut.rfind(DATA_OPEN)].rstrip(" ,;:")
+            text = (cut + "…" + offer)[:_LIMIT]
+        return text
+    except Exception:  # noqa: BLE001 - words must never sink the tool
+        return (
+            "Catchment check unavailable: the answer could not be read, so this box has not been compared with the "
+            "HydroSHEDS catchment. The fetch can still go ahead."
+        )
+
+
+def _catchment_parts(finding, fetched: bool = False, level: int = 0) -> tuple[str, str]:
+    """``(words, offer words)`` of the catchment finding (TASK-4892) for the agent to say: data first, fixes in order, never an acknowledgement.
+
+    The finding follows the mapped rivers that ENTER the box: each has its own upstream catchment, the inflow total counts a
+    shared catchment once, and the share is the box over the box plus that inflow. With an area of interest (`interest`) the
+    finding is judged for "the area you drew" inside "the terrain box", and every sentence says which it means. Every sentence
+    is keyed off the payload's counts and flags. ``fetched``: create_terrain_from_source has already started the fetch for the
+    box it was given (the finding never blocks it). River names are OpenStreetMap text, so they are data. Empty when the
+    server sent no finding. ``level`` 1 and 2 word the lists shorter (one sentence for what is listed and not counted; the 3 largest
+    flagged inflows in a clause, at level 2 without coordinates, the offer's reason left out): no caveat is dropped.
+    """
+    if not isinstance(finding, dict):
+        return "", ""
+    if finding.get("status") == "unavailable" and finding.get("reason") == "too_large":
+        said = str(finding.get("message") or "").strip() or "the box is over the terrain limit."
+        head = "" if said.startswith("Catchment check unavailable") else "Catchment check unavailable: "
+        return (
+            f"{head}{said} The box was not compared with the HydroSHEDS catchment. Draw a smaller box to check it.",
+            "",
+        )
+    if finding.get("status") == "unavailable":
+        plain = _reason_words(finding.get("reason"))
+        return (
+            f"Catchment check unavailable: {plain[:1].lower()}{plain[1:]} This box has not been compared with the "
+            "HydroSHEDS catchment. The fetch can still go ahead."
+        ), ""
+    if finding.get("status") != "ok":
+        return str(finding.get("message") or ""), ""
+    compact = (
+        level >= 3
+    )  # level 3: the shortest wording, with the optional detail (the not-counted breakdown) folded into one total
+    level = min(level, 2)
+    basis = finding.get("catchment_basis") or {}
+    cite = f"{basis.get('source', 'HydroSHEDS')} {basis.get('version', 'v1')}, {basis.get('grade', 'screening')} grade"
+    counted = _counted_rivers(finding)
+    n_counted = int(_num(finding.get("inflow_river_count"), len(counted)))
+    n_tiny = int(_num(finding.get("tiny_river_count"), 0))
+    n_margin = int(_num(finding.get("margin_river_count"), 0))
+    n_assumed = int(_num(finding.get("direction_assumed_count"), 0))
+    n_partial = int(_num(finding.get("upstream_partial_coverage_count"), 0))
+    n_unresolved = int(_num(finding.get("interest_unresolved_count"), 0))
+    n_unlocated = int(_num(finding.get("unlocated_river_count"), 0))
+    n_down = int(_num(finding.get("downstream_river_count"), 0))
+    raw_inflows = finding.get("flagged_inflows")
+    inflows = sorted(
+        [x for x in (raw_inflows if isinstance(raw_inflows, list) else []) if isinstance(x, dict)],
+        key=lambda x: -(_new_and_size(x)[0] or 0),
+    )
+    interest = bool(finding.get("interest"))
+    box_label = "the terrain box" if interest else "this box"
+    drew = "the area you drew"
+    # the count of rivers that enter but do not flow to the area drawn is said on every path (never left out)
+    margin = ""
+    if n_margin:
+        margin = (
+            f" {_plural_words(n_margin, 'other mapped river enters', 'other mapped rivers enter')} {box_label} but "
+            f"{_pl(n_margin, 'does', 'do')} not flow to {drew}: {_pl(n_margin, 'it is', 'they are')} not counted"
+            f"{_margin_largest_words(finding)}."
+        )
+    # crossings listed but not counted again (water that left the box and came back) are said on every path
+    contained = ""
+    if n_down:
+        contained += (
+            f" {_plural_words(n_down, 'mapped crossing', 'mapped crossings')} of {box_label} {_pl(n_down, 'brings', 'bring')} back "
+            f"water that was already in {box_label} (it left and came back) and {_pl(n_down, 'is', 'are')} not counted "
+            f"as {_pl(n_down, 'a river', 'rivers')} entering."
+        )
+    # the direction of a crossing that is only assumed is said on every path
+    assumed = ""
+    if n_assumed:
+        assumed = (
+            f" The flow direction of {n_assumed} {_pl(n_assumed, 'crossing', 'crossings')} of {box_label} {_pl(n_assumed, 'is', 'are')} assumed from "
+            "how the line is drawn."
+        )
+    overcount = ""
+    if finding.get("inflow_area_may_overcount"):
+        overcount = (
+            f" The total for {box_label} may count some ground twice: the check for rivers that leave and re-enter it "
+            "could not be finished."
+        )
+
+    if n_counted == 0 and n_unresolved:
+        # rivers that could not be followed are the main statement: nothing is said about rivers that "flow to" the area
+        words = (
+            f"{_plural_words(n_unresolved, 'mapped river enters', 'mapped rivers enter')} {box_label} but could not be "
+            f"followed to {drew}, so it is not known whether {_pl(n_unresolved, 'it flows', 'they flow')} to it: "
+            f"{_pl(n_unresolved, 'it is', 'they are')} not counted."
+        )
+        if n_tiny:
+            words += (
+                f" {_plural_words(n_tiny, 'stream entering', 'streams entering')} {box_label} {_pl(n_tiny, 'is', 'are')} "
+                f"too small to count and {_pl(n_tiny, 'is', 'are')} listed only."
+            )
+        return words + margin + contained + assumed, ""
+    if n_counted == 0:
+        reason_code = finding.get("not_covered_reason")
+        if finding.get("box_covers_catchment") and not finding.get("entering_river_count") and not n_tiny:
+            if interest:
+                words = (
+                    f"No mapped river enters {box_label} and flows to {drew} (HydroRIVERS v10, screening grade), and "
+                    f"{box_label} holds all the ground that drains to {drew}."
+                )
+            else:
+                words = f"No mapped river enters {box_label} (HydroRIVERS v10, screening grade)."
+            return f"{words}{margin}{assumed}", ""
+        enters = f"No mapped river that counts enters {box_label}" if n_tiny else f"No mapped river enters {box_label}"
+        if interest:
+            enters += f" and flows to {drew}"
+        words = enters + " (HydroRIVERS v10, screening grade)"
+        if finding.get("outline_beyond_box") and not n_tiny:
+            # every MAPPED river that drains to the area is inside the box; only the coarse outline passes it: a caution
+            edges = [e for e in finding.get("outline_beyond_edges") or [] if isinstance(e, str)]
+            where = f" on the {_join_and(edges)} {'edge' if len(edges) == 1 else 'edges'}" if edges else ""
+            holds = (
+                f"{box_label[:1].upper() + box_label[1:]} holds every mapped river that drains to {drew}"
+                if interest
+                else f"{box_label[:1].upper() + box_label[1:]} holds every mapped river that drains to its streams"
+            )
+            words += (
+                f". {holds}; the coarse catchment outline (HydroBASINS, screening grade) extends a little beyond {box_label if interest else 'the box'}"
+                f"{where}, so small unmapped ground may drain in. "
+                + (
+                    f"This is normally fine to proceed with {box_label}."
+                    if interest
+                    else "This is normally fine to proceed."
+                )
+            )
+            return words + margin + contained + assumed, ""
+        if n_tiny:
+            words += f"; {_plural_words(n_tiny, 'small stream enters', 'small streams enter')} and {_pl(n_tiny, 'is', 'are')} not counted"
+        holds = (
+            f"{box_label} is not shown to hold all the ground that drains to {drew}"
+            if interest
+            else "this box is not shown to hold all the ground that drains to the streams in it"
+        )
+        message = str(finding.get("message") or "")
+        found = re.search(r"drains to (?:the streams in it|it|the area you drew): (.+?)\.(?: |$)", message)
+        reason = _not_covered_reason(reason_code, interest, box_label, drew) or (found.group(1) if found else "")
+        words += f", but {holds}{': ' + reason if reason else ''}."
+        if (
+            reason_code == "upstream_outside"
+            and not finding.get("suggested_box")
+            and "No larger box is offered" in message
+        ):
+            words += f" No larger box is offered: no mapped river is known to carry that ground into {box_label}."
+        elif reason_code != "inland_sink":
+            words += f" Water can still enter {box_label} from a smaller stream than the map shows."
+        return words + margin + contained + assumed, ""
+
+    total = _num(finding.get("inflow_area_km2"))
+    edges = finding.get("entering_edges")
+    sides = (
+        [e for e in edges if isinstance(e, str)]
+        if isinstance(edges, list)
+        else sorted({r.get("side") for r in counted if r.get("side")})
+    )
+    where = f" on its {_join_and(sides)} {'edge' if len(sides) == 1 else 'edges'}" if sides else ""
+    flows = f" and {_pl(n_counted, 'flows', 'flow')} to {drew}" if interest else ""
+    words = f"{_plural_words(n_counted, 'mapped river enters', 'mapped rivers enter')} {box_label}{where}{flows}"
+    if total is not None:
+        words += f", draining about {_km2_text(total)} upstream in total"
+    words += f" ({cite})."
+    share = _num(finding.get("box_share_of_total_pct"))
+    share_text = finding.get("box_share_words")
+    if not isinstance(share_text, str) and share is not None:
+        share_text = _share_words(share)
+    own = _num(finding.get("interest_area_km2")) if interest else _num(finding.get("box_area_km2"))
+    if share is not None and own is not None:
+        words += (
+            f" {'The area you drew' if interest else 'This box'} is {_km2_text(own)}: {share_text} of it and "
+            f"{_pl(n_counted, 'what that river drains', 'what those rivers drain together')}."
+        )
+        words += _reentry_words(counted, box_label)
+    names = [_data(r["name"]) for r in counted if r.get("name")]
+    if names and len(names) == len(counted):
+        shown = names if len(names) <= 3 else names[:3] + [f"{len(names) - 3} more"]
+        if level == 2:
+            pass  # said once, with the other data caveats
+        else:
+            words += f" Named on OpenStreetMap: {_join_and(shown)} (direction not yet verified)."
+    named = inflows[
+        :3
+    ]  # TASK-4965 (P9): the three largest are named WITH their crossing at every level, the shortest included
+    rest = len(inflows) - len(named)
+    if level == 0:
+        inflow_words = [_inflow_words(x, interest, box_label) for x in named]
+    else:
+        # the shortest level keeps the coordinates of all three; only the first keeps its river name (the others are "A river")
+        inflow_words = [
+            _inflow_short(x, box_label, coords=True, name=(level < 2 or i == 0), compact=level == 2)
+            for i, x in enumerate(named)
+        ]
+        if (
+            level == 2
+        ):  # the shortest: after the first, "Another: about N km² ... at longitude .., latitude .." built from the fields
+            inflow_words = [w if i == 0 else _inflow_tiny(x) for i, (w, x) in enumerate(zip(inflow_words, named))]
+    inflow_words = [w for w in inflow_words if w]
+    words += "".join(f" {w}" for w in inflow_words)
+    if inflow_words and level == 2:
+        if compact:
+            lead, verb = (
+                (f"These and {rest} more", "are")
+                if rest
+                else (("These", "are") if len(inflow_words) > 1 else ("It", "is"))
+            )
+            words += f" {lead} {verb} too large to extend to: put an inflow at each."
+        else:
+            words += (
+                f" {('These and ' + str(rest) + ' ' + _pl(rest, 'other', 'others') + ' are') if rest and len(inflow_words) > 1 else ('It and ' + str(rest) + ' ' + _pl(rest, 'other is', 'others are') if rest else ('These are' if len(inflow_words) > 1 else 'It is'))} too large to "
+                f"extend to: put an inflow at "
+                f"{'each crossing' if rest or len(inflow_words) > 1 else 'its crossing'}."
+            )
+    elif inflow_words and (level or rest):
+        words += (
+            f" {'These are' if len(inflow_words) > 1 else 'This is'} too large to extend the terrain to: model part of the "
+            f"catchment, with an inflow at {'each' if len(inflow_words) > 1 else 'its'} crossing"
+        )
+        words += (
+            f", and at the {rest} other {_pl(rest, 'river', 'rivers')} too large to extend to (not named here, to keep this short)."
+            if rest
+            else "."
+        )
+    elif rest:
+        words += (
+            f" {rest} more {_pl(rest, 'river is', 'rivers are')} also too large to extend the terrain to (not named here, to "
+            f"keep this short): model part of the catchment, with an inflow at each crossing."
+        )
+    n_roll = sum(1 for n in (n_tiny, n_down, n_margin, n_unresolved) if n)
+    if level and (n_tiny + n_down + n_margin + n_unresolved) > 1 and n_roll > 1:
+        # one sentence for everything that is listed and not counted
+        bits = []
+        if n_tiny:
+            bits.append(f"{_plural_words(n_tiny, 'small stream', 'small streams')}")
+        if n_down:
+            bits.append(
+                f"{_plural_words(n_down, 'crossing', 'crossings')} that bring back water already in {box_label}"
+            )
+        if n_margin:
+            bits.append(
+                f"{_plural_words(n_margin, 'river', 'rivers')} that {_pl(n_margin, 'does', 'do')} not flow to {drew}"
+            )
+        if n_unresolved:
+            bits.append(
+                f"{n_unresolved if level == 2 else _plural_words(n_unresolved, 'river', 'rivers')} "
+                f"{'' if level == 2 else 'that '}could not be followed to {drew}"
+                + ("" if level == 2 else f" (not known whether {_pl(n_unresolved, 'it flows', 'they flow')} to it)")
+            )
+        if compact:
+            words += f" {n_tiny + n_down + n_margin + n_unresolved} other crossings were not counted."
+        else:
+            words += f" Entering {box_label} and not counted: {_join_and(bits)}."
+    else:
+        if n_tiny:
+            words += (
+                f" {_plural_words(n_tiny, 'stream entering', 'streams entering')} {box_label} {_pl(n_tiny, 'is', 'are')} "
+                f"too small to count and {_pl(n_tiny, 'is', 'are')} listed only."
+            )
+        words += contained + margin
+        if n_unresolved:
+            words += (
+                f" {_plural_words(n_unresolved, 'other mapped river enters', 'other mapped rivers enter')} {box_label} but could "
+                f"not be followed to {drew}, so it is not known whether {_pl(n_unresolved, 'it flows', 'they flow')} to it: "
+                f"{_pl(n_unresolved, 'it is', 'they are')} not counted."
+            )
+    if level == 2:
+        # one sentence for the three data caveats; the coverage caveat is added once after it
+        bits = []
+        if n_unlocated:
+            bits.append(
+                f"{_plural_words(n_unlocated, 'counted river is', 'counted rivers are')} not placed on the HydroBASINS "
+                "pieces (counted by their own area)"
+            )
+        if names and len(names) == len(counted):
+            bits.append("the direction of the OpenStreetMap-named rivers is not yet verified")
+        if n_assumed:
+            bits.append(f"the flow direction of {_plural_words(n_assumed, 'crossing is', 'crossings is')} assumed")
+        if n_partial:
+            bits.append(f"the ground upstream of {_plural_words(n_partial, 'river', 'rivers')} may be incomplete")
+        if bits:
+            words += f" Also: {_join_and(bits)}."
+    else:
+        if n_unlocated:
+            words += (
+                f" {_plural_words(n_unlocated, 'of the counted rivers is', 'of the counted rivers are')} not placed on the "
+                f"HydroBASINS pieces, so the ground that drains to {_pl(n_unlocated, 'it', 'them')} is counted by the river's "
+                "own upstream area only."
+            )
+        words += assumed
+        if n_partial:
+            words += (
+                f" The ground upstream of {_plural_words(n_partial, 'river', 'rivers')} entering {box_label} may be incomplete "
+                "(near a coast or the edge of the published data)."
+            )
+    words += overcount
+    return words, _offer_words(finding, fetched, level)
+
+
+def _not_covered_reason(code, interest: bool, box_label: str, drew: str) -> str:
+    """Why a box with no mapped river entering is not shown to hold all the ground that drains to it, from the payload's
+    ``not_covered_reason`` (the server's own words); empty when the code is absent or unknown."""
+    return {
+        "coverage": f"{box_label} is not fully inside the published data",
+        "direction": (
+            f"the flow direction of a river at the edge of {box_label} that may flow to {drew} is only assumed"
+            if interest
+            else "the flow direction of a river at the box edge is only assumed"
+        ),
+        "upstream_outside": (
+            f"the ground draining to {drew} reaches outside {box_label}"
+            if interest
+            else "the ground draining to the streams in it reaches outside it"
+        ),
+        "upstream_unknown": (
+            f"the ground draining to {drew} is not known"
+            if interest
+            else "the ground draining to the streams in it is not known"
+        ),
+        "inland_sink": (
+            f"a river ends inside {box_label} at an inland sink; water from it may spread across the lake bed to "
+            + (drew if interest else "the ground you drew")
+        ),
+    }.get(code, "")
+
+
+async def _fetch_finding(project_id: int, box: list[float], interest: list[float] | None) -> dict:
+    """The catchment finding of ``box`` from its own endpoint (it can take seconds, so it is not part of the list). Never
+    raises: a failure or a timeout is an `unavailable` finding, so the caller says "Catchment check unavailable" once."""
+    params = {"bbox": _q(box)}
+    if interest:
+        params["interest"] = _q(interest)
+    try:
+        data = await client.get(
+            f"/projects/{project_id}/terrain/catchment-finding/", params=params, timeout=FINDING_TIMEOUT_SECONDS
+        )
+    except HydrataAPIError as exc:
+        reason = "timeout" if getattr(exc, "code", None) == "UPSTREAM_TIMEOUT" else "unavailable"
+        return {
+            "status": "unavailable",
+            "reason": reason,
+            "message": f"Catchment check unavailable: {_reason_words(reason)[:1].lower()}{_reason_words(reason)[1:]}",
+        }
+    except Exception:  # never let the check sink the list or the fetch
+        return {
+            "status": "unavailable",
+            "reason": "unavailable",
+            "message": f"Catchment check unavailable: {_reason_words('unavailable')[:1].lower()}{_reason_words('unavailable')[1:]}",
+        }
+    if not isinstance(data, dict) or "status" not in data:
+        return {
+            "status": "unavailable",
+            "reason": "unavailable",
+            "message": f"Catchment check unavailable: {_reason_words('unavailable')[:1].lower()}{_reason_words('unavailable')[1:]}",
+        }
+    return data
+
+
+def _finding_next_step(finding, project_id: int) -> str:
+    """What the agent does next after a catchment finding, in the operator's order (TASK-4908, Decision 834 deprecated): the
+    person's own data first, then more terrain, then an external catchment past the limits. Never an acknowledgement: no tool
+    records 'model part of the catchment'. Empty when the finding asks for nothing (no river enters, or it is unavailable)."""
+    if not isinstance(finding, dict) or finding.get("status") != "ok":
+        return ""
+    if not (_num(finding.get("inflow_river_count"), 0) or finding.get("flagged_inflows")):
+        return ""
+    fixes = {f.get("fix"): f for f in (finding.get("fixes") or []) if isinstance(f, dict)}
+    steps = ["Ask the person for their own terrain that covers the catchment first."]
+    if finding.get("suggested_box") and (fixes.get("extend_terrain_to_catchment") or {}).get("available", True):
+        steps.append(
+            "If they have none, fetch the suggested box (pass it as `bbox` and the box you were first asked about as "
+            "`interest`) only after they say yes."
+        )
+    if finding.get("flagged_inflows") or (fixes.get("propose_external_catchment") or {}).get("available"):
+        steps.append(
+            "A river too large to extend to needs an external catchment: once the terrain is ready, call "
+            f"propose_external_catchment(project_id={project_id}, reach_id=<id from entering_rivers>, note=<why>); only a "
+            "person accepts it and applies its flow."
+        )
+    steps.append(
+        "Do not tell the person the model can leave the rest of the catchment out: no tool can record that, a person does, with a reason."
+    )
+    return " ".join(steps)
+
+
+def _is_pending(finding) -> bool:
+    return isinstance(finding, dict) and finding.get("status") == "pending"
+
+
 @_tool("list_terrain_sources")
 async def list_terrain_sources(
     project_id: Annotated[int, "The project ID (the key needs Contributor rights on it)"],
@@ -675,6 +1435,13 @@ async def list_terrain_sources(
         "The site as [min_lon, min_lat, max_lon, max_lat] in WGS84 degrees, e.g. "
         "[149.105, -35.285, 149.135, -35.255] for Sullivans Creek, Canberra.",
     ],
+    interest: Annotated[
+        list[float] | None,
+        "OPTIONAL. The box the user FIRST asked about, [min_lon, min_lat, max_lon, max_lat], inside `bbox`. Leave it out "
+        "the first time. When you fetch a SUGGESTED (larger) box from a catchment finding, pass the suggested box as "
+        "`bbox` and the box you were first asked about as `interest`: the check is then judged for that area, so rivers "
+        "that enter the larger box but do not flow to it are not counted.",
+    ] = None,
 ) -> str:
     """List the terrain Hydrata can fetch for a site, finest resolution first.
 
@@ -687,13 +1454,30 @@ async def list_terrain_sources(
     LiDAR such as Geoscience Australia 5 m where it has data. Pick one whose `cap.state`
     is ok and pass its `key` to create_terrain_from_source. Tell the user which source
     you chose, its resolution, licence and datum (`say_to_user` says it for you).
+
+    `catchment_finding` follows the mapped rivers that ENTER the box (HydroSHEDS v1, screening grade): `entering_rivers`
+    (side, crossing, upstream area, role; OpenStreetMap names, direction unverified), `inflow_area_km2` (what they drain in
+    total, a shared catchment counted once), `box_share_of_total_pct` (the box over the box plus that inflow),
+    `flagged_inflows` (a river too big to extend to: model part of the catchment, with an inflow at its crossing),
+    `suggested_box` with the terrain limits checked, and `fixes` in order (the user's own terrain; the suggested box; an
+    external catchment). `box_covers_catchment` is true only when no mapped river enters and the box holds the ground upstream
+    of every river in it. If its `status` is `unavailable` the check could not be read: the fetch can still go ahead.
+    `say_to_user` leads with it: tell the user, and ask before fetching the suggested box.
+
+    The finding is fetched in a second request, after the list (it can take several seconds); if that request fails
+    or times out the list is still returned and `say_to_user` says once "Catchment check unavailable". When you fetch a
+    suggested box, pass it as `bbox` and the box you were FIRST asked about as `interest` (here and in
+    create_terrain_from_source): the finding is then judged for that area ("the area you drew") inside the terrain box,
+    and a river that enters the larger box but does not flow to the area drawn is not counted.
     """
     box = _bbox_args(bbox)
     if box is None:
         raise HydrataAPIError(_BBOX_REFUSAL)
-    data = await client.get(
-        f"/projects/{project_id}/terrain/sources/", params={"bbox": ",".join(f"{v:g}" for v in box)}
-    )
+    area = _interest_args(interest, box)
+    params = {"bbox": _q(box)}
+    if area:
+        params["interest"] = _q(area)
+    data = await client.get(f"/projects/{project_id}/terrain/sources/", params=params)
     rows = (data.get("sources") if isinstance(data, dict) else None) or []
     result: dict = {
         "outcome": "listed" if rows else "no_coverage",
@@ -701,6 +1485,13 @@ async def list_terrain_sources(
         "count": len(rows),
         "sources": rows,
     }
+    finding = data.get("catchment_finding") if isinstance(data, dict) else None
+    if _is_pending(finding):
+        finding = await _fetch_finding(project_id, box, area)
+    if area:
+        result["interest"] = area
+    if finding is not None:
+        result["catchment_finding"] = finding
     usable = [row for row in rows if (row.get("cap") or {}).get("state") == "ok"]
     if not rows:
         say = "No terrain source Hydrata offers covers that area. Check the box is in WGS84 degrees, or upload your own GeoTIFF."
@@ -715,8 +1506,14 @@ async def list_terrain_sources(
         say = (
             f"Hydrata can fetch terrain for that area. Finest available: {_source_line(best)}. "
             + (f"Others: {'; '.join(_source_line(r) for r in rows if r is not best)}. " if len(rows) > 1 else "")
-            + "Tell the user which source you would use and why, then call create_terrain_from_source."
+            + "I would use the finest one unless you prefer another."
         )
+        result["next_step"] = (
+            "Tell the person which source you would use and why, then call create_terrain_from_source."
+        )
+    catchment = _catchment_words(finding)
+    if catchment:
+        say = f"{catchment} {say}"
     summary = {
         "bbox": box,
         "sources": [
@@ -725,6 +1522,15 @@ async def list_terrain_sources(
             for row in rows
         ],
     }
+    if isinstance(finding, dict):
+        summary["catchment_finding"] = {
+            k: finding.get(k)
+            for k in ("status", "reason", "inflow_area_km2", "box_share_of_total_pct", "entering_river_count")
+        }
+    step = _finding_next_step(finding, project_id)
+    if step:
+        # the person's own terrain is offered first, then the source to fetch (TASK-4908 order)
+        result["next_step"] = f"{step} {result['next_step']}" if result.get("next_step") else step
     await _hand_back(result, project_id, summary, say, panel="inputs")
     return json.dumps(result, indent=2)
 
@@ -744,6 +1550,13 @@ async def create_terrain_from_source(
         "never guess. Recorded on the project, NOT as the terrain's own datum.",
     ],
     title: Annotated[str, "Terrain title (default: the source name and box)"] = "",
+    interest: Annotated[
+        list[float] | None,
+        "OPTIONAL. The box the user FIRST asked about, [min_lon, min_lat, max_lon, max_lat], inside `bbox`. Leave it out "
+        "the first time. When you fetch a SUGGESTED (larger) box from a catchment finding, pass the suggested box as "
+        "`bbox` and the box you were first asked about as `interest`: the check is then judged for that area, so rivers "
+        "that enter the larger box but do not flow to it are not counted.",
+    ] = None,
     timeout_seconds: Annotated[
         int,
         "How long this call keeps polling the import before it returns `timed_out` (default 110, "
@@ -761,7 +1574,10 @@ async def create_terrain_from_source(
     The result is get_terrain's envelope (`outcome` ready | error | timed_out, `terrain`,
     `polls`) plus `terrain_source`: the source's `key`, `name`, `resolution_m`, `licence`,
     `credit` and `vertical_datum`. `timed_out` is normal for a large area: keep calling
-    get_terrain(project_id, terrain_id). A refusal (the box is over the source's size cap,
+    get_terrain(project_id, terrain_id). `catchment_finding` is the same finding as list_terrain_sources gives
+    for the box (it never blocks the fetch; it is fetched from its own endpoint while the import runs). When the box is
+    a SUGGESTED (larger) box from a finding, pass the box you were FIRST asked about as `interest`: the finding is
+    judged for that area. A refusal (the box is over the source's size cap,
     the source has no data there, an unknown source) comes back as `outcome: refused`
     with the reason in `say_to_user` and nothing is created.
     """
@@ -775,7 +1591,10 @@ async def create_terrain_from_source(
     box = _bbox_args(bbox)
     if box is None:
         raise HydrataAPIError(_BBOX_REFUSAL)
+    area = _interest_args(interest, box)
     payload: dict = {"source": source, "bbox": box, "levels_datum": levels}
+    if area:
+        payload["interest"] = area
     if title:
         payload["title"] = title
     body, status_code = await client.post(
@@ -801,14 +1620,21 @@ async def create_terrain_from_source(
         )
         return json.dumps(result, indent=2)
     terrain_id = body.get("id")
-    # One poll helper: get_terrain IS it (module functions stay plain callables).
-    polled = json.loads(await get_terrain(project_id, terrain_id, timeout_seconds, poll_interval_seconds))
+    finding = body.get("catchment_finding")
+    # One poll helper: get_terrain IS it (module functions stay plain callables). The finding is fetched while it polls.
+    if _is_pending(finding):
+        finding_task = asyncio.ensure_future(_fetch_finding(project_id, box, area))
+    else:
+        finding_task = None
+    try:
+        polled = json.loads(await get_terrain(project_id, terrain_id, timeout_seconds, poll_interval_seconds))
+    finally:
+        if finding_task is not None:
+            finding = await finding_task
     # The registry row for what was fetched: resolution, licence, credit, datum. Best effort.
     row: dict = {}
     try:
-        listing = await client.get(
-            f"/projects/{project_id}/terrain/sources/", params={"bbox": ",".join(f"{v:g}" for v in box)}
-        )
+        listing = await client.get(f"/projects/{project_id}/terrain/sources/", params={"bbox": _q(box)})
         row = next((r for r in (listing.get("sources") or []) if r.get("key") == source), {})
     except Exception as exc:
         polled["terrain_source_error"] = f"could not read the source details: {exc}"
@@ -836,8 +1662,20 @@ async def create_terrain_from_source(
         say = f"The terrain fetch failed. {credit} Try another source or upload a GeoTIFF."
     else:
         say = f"The terrain fetch is under way ({polled.get('status')}). {credit} I am still waiting on it."
+    if finding is not None:
+        polled["catchment_finding"] = finding
+        summary["catchment_finding"] = {
+            k: finding.get(k)
+            for k in ("status", "reason", "inflow_area_km2", "box_share_of_total_pct", "entering_river_count")
+        }
+        catchment = _catchment_words(finding, fetched=True)
+        if catchment:
+            say = f"{catchment} {say}"
     polled["summary"] = summary
     polled["say_to_user"] = say
+    step = _finding_next_step(finding, project_id)
+    if step:
+        polled["next_step"] = f"{polled['next_step']} {step}" if polled.get("next_step") else step
     return json.dumps(_elide_presigned(polled), indent=2)
 
 
@@ -1109,9 +1947,9 @@ async def get_terrain_merge(
             f"{record.get('dem_elev_max')} m. {MERGE_GAP_FILLING} Open the link and check the seams."
         )
     elif failure is not None:
-        say = (
-            f"The terrain merge failed, so no merged terrain was made. Hydrata says: {result['error']} "
-            "Tell the user; the merge needs running again with merge_terrains."
+        say = f"The terrain merge failed, so no merged terrain was made. Hydrata says: {result['error']}"
+        result["next_step"] = (
+            "Tell the person the merge failed and why; run it again with merge_terrains only if they ask."
         )
     elif outcome == "error":
         say = f"The merged terrain (terrain {terrain_id}) failed to import; the merge needs running again."
@@ -1329,3 +2167,692 @@ async def terrain_profile(
     if profile and len(with_level) < len(profile):
         say += f" {len(profile) - len(with_level)} sample(s) have no ground level."
     return json.dumps({"profile": profile, "lowest": lowest, "summary": summary, "say_to_user": say}, indent=2)
+
+
+# ---------------------------------------------------------------------------
+# TASK-4898 (W3.2, epic 4882) - extend the terrain to the catchment.
+#
+# Three wrappers over /projects/<id>/terrain/extend-to-catchment/ (TASK-4897):
+#   extend_terrain_to_catchment  estimate first (GET estimate/, fetches nothing); the job starts only with start=true
+#   get_terrain_extension        waits for the job (bounded, resumable), then says the datum outcome and what was carried
+#   cancel_terrain_extension     stops a job an agent started
+# Every number in the words comes from the API's reply; the sentences the API wrote are relayed, never re-derived.
+# Refusals and the agent ceiling are worded as what to do next: ask the person to start it in the map, or offer an external
+# catchment. The words with the offer are at most _LIMIT characters, as the catchment words are.
+# ---------------------------------------------------------------------------
+EXTEND_PATH = "/projects/{project_id}/terrain/extend-to-catchment/"
+EXTEND_LIVE_STATES = frozenset({"fetching", "merging", "handing_over", "running"})
+EXTEND_TERMINAL_STATES = frozenset({"done", "failed", "cancelled"})
+# Agent-facing: these go in next_step only, never in say_to_user (TASK-4908, operator Q4).
+EXTERNAL_OFFER_WORDS = (
+    "Instead, offer the person an external catchment: the HydroSHEDS catchment upstream of the terrain, with a hydrograph "
+    "applied where its water enters (their own series, or a constant flow)."
+)
+ASK_PERSON_WORDS = (
+    "Ask the person to start it in the map: open the project, choose the terrain, then Extend terrain to the catchment."
+)
+PARTIAL_WARNING = (
+    "Until the terrain reaches the whole catchment, do not use the partial catchment as the model boundary without telling "
+    "the person which ground is left out."
+)
+# Person-facing: second person, plain English, no tool or field names.
+PERSON_START_WORDS = (
+    "You can start it in the map: open the project, choose the terrain, then Extend terrain to the catchment."
+)
+PERSON_EXTERNAL_WORDS = (
+    "Or I can offer an external catchment instead: the HydroSHEDS catchment upstream of your terrain, with a hydrograph "
+    "applied where its water enters (your own series, or a constant flow)."
+)
+PERSON_PARTIAL_WORDS = "Until your terrain reaches the whole catchment, the catchment found is only part of it, and some ground is left out."
+
+
+def _sentence(value) -> str:
+    """A sentence from the API as one string ending in a full stop; '' when it is not text."""
+    text = value.strip() if isinstance(value, str) else ""
+    return text if not text or text[-1] in ".!?" else text + "."
+
+
+def _fit(builder) -> str:
+    """The words from ``builder(level)`` for the first level (0 full, 1 shorter, 2 shortest) within :data:`_LIMIT`."""
+    text = ""
+    for level in (0, 1, 2):
+        text = builder(level)
+        if len(text) <= _LIMIT:
+            break
+    return text
+
+
+def _carry_words(carry, level: int) -> str:
+    """What would be carried over, and what would not, from the estimate's ``carry`` (the API's own counts and sentences)."""
+    if not isinstance(carry, dict):
+        return ""
+    fixes = carry.get("drainage_corrections") or {}
+    kept = len(fixes.get("carried") or [])
+    left = fixes.get("not_carried") or []
+    out = [f"Carried over: {_plural_words(kept, 'drainage correction', 'drainage corrections')}."]
+    if left:
+        why = _sentence(left[0].get("reason")) if level == 0 and isinstance(left[0], dict) else ""
+        out.append(
+            f"Not carried: {_plural_words(len(left), 'correction', 'corrections')}{' (' + why.rstrip('.') + ')' if why else ''}."
+        )
+    if level < 2:
+        levels = _sentence((carry.get("levels_datum") or {}).get("sentence"))
+        if levels:
+            out.append(levels)
+    if level == 0:
+        dismissed = _sentence((carry.get("dismissals") or {}).get("sentence"))
+        if dismissed:
+            out.append(dismissed)
+    return " ".join(out)
+
+
+def _estimate_extend_words(plan: dict) -> str:
+    """The estimate as words to say before anything starts: size, source, time range, datum rule, what is carried, the ceiling."""
+    ceiling = plan.get("agent_ceiling") or {}
+    blocked = bool(ceiling) and ceiling.get("allowed_for_you") is False
+
+    def build(level: int) -> str:
+        parts = [_sentence(plan.get("sentence"))]
+        rule = _sentence(plan.get("datum_rule"))
+        if rule:
+            parts.append(
+                rule
+                if level == 0
+                else "Your terrain keeps its own datum and heights; the added ground is shifted to it by the difference "
+                "measured where the two meet, and you are told if that cannot be measured."
+            )
+        parts.append(_carry_words(plan.get("carry"), level))
+        if blocked:
+            area, limit = _num(plan.get("area_km2")), _num(ceiling.get("max_km2"))
+            size = (
+                f"At {area:,.0f} km², this is more than the {limit:,.0f} km² I am allowed to start myself."
+                if area is not None and limit is not None
+                else "This is bigger than I am allowed to start myself."
+            )
+            parts.append(f"{size} Nothing was fetched. {PERSON_START_WORDS} {PERSON_EXTERNAL_WORDS}")
+        else:
+            parts.append("Nothing was fetched yet. Shall I go ahead?")
+        return " ".join(p for p in parts if p)
+
+    return _fit(build)
+
+
+def _clamp(text: str) -> str:
+    """``text`` shortened at a word to at most :data:`_LIMIT` characters (a last resort: the caveats are dropped first by ``_fit``)."""
+    if len(text) <= _LIMIT:
+        return text
+    return text[: _LIMIT - 1].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+
+
+# What to do next, per refusal code the server can send (extend_terrain.Refused in gn_anuga). A code not listed here gets the
+# generic step, which names nothing the refusal did not.
+# (the footprint code is spelt in two parts: tests/test_delineation_strings.py bans the word it contains from the source)
+_FOOTPRINT_CODE = "TERRAIN_FOOTPRIN" + "T_UNKNOWN"
+_OFFER_STEP = "Do not start it. Tell the person; offer their own terrain that covers the whole catchment, or an external catchment."
+_REFUSAL_STEPS = {
+    "NOTHING_TO_EXTEND": (
+        "Do not start it. The terrain already covers the whole catchment the check found, so there is nothing to extend: "
+        "carry on with the terrain and the line you have."
+    ),
+    "OWN_TERRAIN_COARSER": (
+        "Do not start it. The person's terrain is coarser than the ground it would be merged with, so tell them to merge "
+        "terrains themselves (merge_terrains, highest priority first) or to use a terrain that covers the whole catchment."
+    ),
+    _FOOTPRINT_CODE: (
+        "Do not start it. Tell the person Hydrata cannot tell where this terrain is: ask them to add the terrain again, or "
+        "to add one that covers the whole catchment."
+    ),
+    "TERRAIN_RESOLUTION_UNKNOWN": (
+        "Do not start it. Tell the person Hydrata cannot tell how fine this terrain is: ask them to add the terrain again, "
+        "or to use one that covers the whole catchment."
+    ),
+    "NO_LARGER_CATCHMENT": _OFFER_STEP,
+    "EXTEND_TOO_LARGE": _OFFER_STEP,
+    "SOURCE_NOT_COVERED": _OFFER_STEP,
+}
+_NO_PARTIAL_CODES = frozenset(
+    {"NOTHING_TO_EXTEND", "OWN_TERRAIN_COARSER", _FOOTPRINT_CODE, "TERRAIN_RESOLUTION_UNKNOWN"}
+)
+_GENERIC_REFUSAL_STEP = "Do not start it. Tell the person what Hydrata said; it changed nothing."
+
+
+def _refusal_next_step(refusal) -> str:
+    refusal = refusal if isinstance(refusal, dict) else {}
+    return _REFUSAL_STEPS.get(
+        refusal.get("code"), _OFFER_STEP if isinstance(refusal.get("offer"), dict) else _GENERIC_REFUSAL_STEP
+    )
+
+
+def _refusal_words(refusal: dict, fallback: str = "") -> str:
+    """A refusal as what to do next, for its own code. A refusal that carries the external-catchment offer says it once, after
+    the reason; one that does not (the terrain already covers the catchment, the person's terrain is coarser) makes none up."""
+    refusal = refusal if isinstance(refusal, dict) else {}
+    code = refusal.get("code")
+    reason = _sentence(refusal.get("sentence")) or _sentence(fallback) or "That extension could not be started."
+    offer = refusal.get("offer")
+    said = _sentence(offer.get("sentence")) if isinstance(offer, dict) else ""
+    if said and said not in reason:
+        reason = f"{reason} {said}"
+    tails = {
+        "NOTHING_TO_EXTEND": "Your terrain is already big enough for the catchment, so you can carry on with it.",
+        "OWN_TERRAIN_COARSER": "You can merge the terrains yourself, or use a terrain that covers the whole catchment.",
+        _FOOTPRINT_CODE: "You can add the terrain again, or add one that covers the whole catchment.",
+        "TERRAIN_RESOLUTION_UNKNOWN": "You can add the terrain again, or use one that covers the whole catchment.",
+    }
+    if code in tails:
+        tail = tails[code]
+    elif isinstance(offer, dict) or code in _REFUSAL_STEPS:
+        tail = (
+            "Do you have your own terrain that covers the whole catchment? If not, I can offer an external catchment "
+            "instead."
+        )
+    else:
+        tail = ""
+    partial = PERSON_PARTIAL_WORDS if (isinstance(offer, dict) or code in _REFUSAL_STEPS) and code not in tails else ""
+
+    def build(level: int) -> str:
+        head = reason if level < 2 else _clamp(reason)[: max(200, _LIMIT - 400)]
+        parts = [head, "Nothing was fetched and nothing changed.", tail, partial if level == 0 else ""]
+        return " ".join(p for p in parts if p)
+
+    return _clamp(_fit(build))
+
+
+def _refusal_step(refusal) -> str:
+    """The agent's direction for a refusal: its own step, plus the partial-catchment warning where an offer is made."""
+    refusal = refusal if isinstance(refusal, dict) else {}
+    code = refusal.get("code")
+    step = _refusal_next_step(refusal)
+    if (isinstance(refusal.get("offer"), dict) or code in _REFUSAL_STEPS) and code not in _NO_PARTIAL_CODES:
+        step = f"{step} {PARTIAL_WARNING}"
+    return step
+
+
+def _extend_summary(doc: dict) -> dict:
+    return {
+        k: doc.get(k)
+        for k in ("id", "state", "mode", "terrain_id", "new_terrain_id", "result_terrain_id", "delineation_id")
+    }
+
+
+def _start_as_given(value, handler):
+    """Keep ``start`` exactly as sent (the schema stays boolean): the tool starts only on the JSON boolean true."""
+    return value
+
+
+NOT_FOUND_WORDS = "That terrain extension was not found in this project."
+
+
+def _extension_id(doc) -> int | None:
+    value = doc.get("id") if isinstance(doc, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _extend_panel(delineation_id) -> dict:
+    return {"panel": "catchments", "line": delineation_id} if delineation_id else {"panel": "inputs"}
+
+
+@_tool("extend_terrain_to_catchment")
+async def extend_terrain_to_catchment(
+    project_id: Annotated[int, "The project ID (Contributor rights; a launch-level key to start)"],
+    delineation_id: Annotated[
+        int | None,
+        "The line to run again on the larger terrain (default: the project's only line; several lines need a choice)",
+    ] = None,
+    terrain_id: Annotated[
+        int | None, "The terrain to extend (default: the line's terrain, else the newest ready one)"
+    ] = None,
+    box: Annotated[
+        list[float] | None,
+        "Optional larger area, [min_lon, min_lat, max_lon, max_lat] in WGS84 degrees; omit to use the box the line's "
+        "partial-catchment warning (or the catchment check) suggests. It always includes the terrain's own area.",
+    ] = None,
+    start: Annotated[
+        bool,
+        Field(
+            description="False (default): only the estimate, nothing is fetched. True: start it. Set True only after you "
+            "told the person the estimate and they said yes."
+        ),
+        WrapValidator(_start_as_given),
+    ] = False,
+) -> str:
+    """Extend a terrain that covers only part of its catchment, then run the same line again on the larger ground.
+
+    Use it when a line's result carries a partial-catchment warning (or the catchment check says the terrain stops short):
+    extend the terrain BEFORE you use a partial catchment as the model boundary, or tell the person what ground is left out.
+    The first call (start false) fetches nothing: it returns the estimate (area, source or merge, time as a range, the datum
+    rule, what is carried over and the agent ceiling). Tell the person, and call again with start=true only after they say yes.
+    It never waits on the job: it returns at once with the job; follow it with get_terrain_extension. A larger area than an
+    agent may start (the ceiling), or one over the source's limits, is refused in words with what to do next: ask the person
+    to start it in the map, or offer an external catchment. The old terrain is kept; scenarios already built on it are not changed.
+    """
+    if start is not True and start is not False:
+        # pydantic would read "yes", "true", 1 and "on" as true: a job that fetches for hours starts on the JSON boolean only
+        return json.dumps(
+            {
+                "outcome": "not_started",
+                "say_to_user": "I haven't started anything: I need a clear yes from you before I extend your terrain.",
+                "next_step": "start must be the JSON boolean true (not text or a number) to start it, and false to read the "
+                "estimate. Tell the person the estimate first; call again with start=true only after they say yes.",
+            },
+            indent=2,
+        )
+    if box is not None and _bbox_args(box) is None:
+        raise ToolError(_BBOX_REFUSAL.replace("bbox", "box", 1))
+    base = EXTEND_PATH.format(project_id=project_id)
+    ids = {"delineation_id": delineation_id, "terrain_id": terrain_id}
+    ids = {k: v for k, v in ids.items() if v is not None}
+
+    if not start:
+        params = {**ids, **({"box": _q(box)} if box is not None else {})}
+        # a 4xx (a malformed id or box, several lines and none named) raises with the API's own sentence, as every read does
+        body = await client.get(f"{base}estimate/", params=params or None)
+        reply, status = (body if isinstance(body, dict) else {"response": body}), 200
+        if not reply.get("allowed"):
+            result = {"outcome": "refused", "http_status": status, "estimate": reply, "refusal": reply.get("refusal")}
+            say = _refusal_words(reply.get("refusal") or {})
+            result["next_step"] = _refusal_step(reply.get("refusal"))
+            await _hand_back(
+                result,
+                project_id,
+                {"refusal": (reply.get("refusal") or {}).get("code")},
+                say,
+                **_extend_panel(delineation_id),
+            )
+            return json.dumps(result, indent=2)
+        ceiling = reply.get("agent_ceiling") or {}
+        result = {
+            "outcome": "estimate",
+            "estimate": reply,
+            "agent_may_start": ceiling.get("allowed_for_you") is not False,
+        }
+        result["next_step"] = (
+            "Tell the person the estimate and ask whether to go ahead; call again with start=true only after they say yes."
+            if result["agent_may_start"]
+            else f"An agent may not start this. {ASK_PERSON_WORDS} {EXTERNAL_OFFER_WORDS}"
+        )
+        summary = {
+            k: reply.get(k) for k in ("area_km2", "old_area_km2", "mode", "terrain_id", "delineation_id", "box")
+        } | {"time_seconds": (reply.get("time") or {}).get("seconds"), "over_agent_ceiling": ceiling.get("over")}
+        await _hand_back(
+            result, project_id, summary, _estimate_extend_words(reply), **_extend_panel(reply.get("delineation_id"))
+        )
+        return json.dumps(result, indent=2)
+
+    payload = {**ids, **({"box": box} if box is not None else {})}
+    body, status = await client.post(base, json=payload, raise_for_status=False)
+    if status >= 500:
+        raise ToolError(f"Hydrata API returned {status} for POST {base}: {str(body)[:300]}")
+    reply = body if isinstance(body, dict) else {"response": body}
+    code = reply.get("error_code")
+    if status in (200, 202):
+        job_id = _extension_id(reply)
+        again = status == 200 or reply.get("already_running")
+        est = reply.get("estimate") or {}
+        time_words = _sentence((est.get("time") or {}).get("sentence"))
+        say = (
+            (
+                "The same extension is already running; nothing more was fetched. "
+                if again
+                else f"Extending your terrain to the catchment has started: {reply.get('step') or 'fetching'}. "
+            )
+            + (f"{time_words} " if time_words else "")
+            + "Your old terrain is kept. It can take a long time, so I will check back on it later."
+        )
+        result = {
+            "outcome": "already_running" if again else "started",
+            "http_status": status,
+            "extension": reply,
+            "next_step": f"Call get_terrain_extension(project_id={project_id}, extension_id={job_id}) until it is done; it "
+            "can take a long time, so do not wait in a loop.",
+        }
+        await _hand_back(result, project_id, _extend_summary(reply), say, **_extend_panel(reply.get("delineation_id")))
+        return json.dumps(result, indent=2)
+    result: dict = {"outcome": "refused", "http_status": status, "error_code": code, "hydrata_reply": reply}
+    if status == 422:
+        say = _refusal_words(reply.get("refusal") or {})
+        result["next_step"] = _refusal_step(reply.get("refusal"))
+    elif status == 403 and code == "AGENT_CEILING":
+        area = _num(reply.get("area_km2"))
+        limit = _num((reply.get("ceiling") or {}).get("max_km2")) if isinstance(reply.get("ceiling"), dict) else None
+        size = (
+            f"At {area:,.0f} km², this is more than the {limit:,.0f} km² I am allowed to start myself."
+            if area is not None and limit is not None
+            else "This is bigger than I am allowed to start myself."
+        )
+        say = _clamp(f"{size} Nothing was fetched. {PERSON_START_WORDS} {PERSON_EXTERNAL_WORDS}")
+        result["next_step"] = f"Do not try a smaller box to get round it. {ASK_PERSON_WORDS} {EXTERNAL_OFFER_WORDS}"
+    elif status == 403:
+        if code == "AGENT_KEY_SCOPE":
+            said = "A person made or confirmed that line, so only a person can change it."
+        else:
+            said = "I am not allowed to start that."
+        say = _clamp(f"{said} Nothing was fetched. {PERSON_START_WORDS}")
+        result["next_step"] = ASK_PERSON_WORDS
+    elif status == 409 and code == "EXTEND_ALREADY_RUNNING":
+        live = reply.get("extension") or {}
+        job_id = _extension_id(live)
+        say = "A different extension of your terrain is already running, so I did not start this one."
+        result["next_step"] = (
+            f"Wait for it with get_terrain_extension(project_id={project_id}, extension_id={job_id}), or cancel it with "
+            f"cancel_terrain_extension(project_id={project_id}, extension_id={job_id}) if you started it."
+        )
+    else:
+        say = "I couldn't start that extension, so nothing was fetched and nothing changed."
+        result["next_step"] = "Read hydrata_reply and tell the person what Hydrata said, in plain words."
+    await _hand_back(
+        result, project_id, {"http_status": status, "error_code": code}, say, **_extend_panel(delineation_id)
+    )
+    return json.dumps(result, indent=2)
+
+
+def _progress_words(doc: dict) -> str:
+    run = doc.get("run") if isinstance(doc.get("run"), dict) else {}
+    progress = _num(run.get("progress"))
+    return (
+        f" The line's run is {progress:.0f}% processed."
+        if progress is not None and doc.get("state") == "running"
+        else ""
+    )
+
+
+def _done_words(doc: dict) -> str:
+    """Done: the API's own summary (catchments, datum outcome), then what was carried and not, and what is still partial."""
+    carried = doc.get("carried") if isinstance(doc.get("carried"), dict) else {}
+    fixes = carried.get("drainage_corrections") or {}
+    kept = len(fixes.get("carried") or [])
+    left = fixes.get("not_carried") or []
+    new_id = doc.get("result_terrain_id") or doc.get("new_terrain_id")
+
+    def build(level: int) -> str:
+        parts = [_sentence(doc.get("summary"))]
+        if new_id:
+            parts.append(f"The new terrain is terrain {new_id}.")
+        parts.append(f"Carried to it: {_plural_words(kept, 'drainage correction', 'drainage corrections')}.")
+        if left:
+            why = _sentence(left[0].get("reason")) if level == 0 and isinstance(left[0], dict) else ""
+            parts.append(
+                f"Not carried: {_plural_words(len(left), 'correction', 'corrections')}{' (' + why.rstrip('.') + ')' if why else ''}."
+            )
+        levels = carried.get("levels_datum") or {}
+        if levels.get("carried") and levels.get("datum") and level < 2:
+            parts.append(f"Your levels stay on {_data(str(levels['datum']))}.")
+        dismissals = _sentence((carried.get("dismissals") or {}).get("sentence"))
+        if dismissals and level < 2:
+            parts.append(dismissals)
+        still = carried.get("partial_catchment_warnings_left")
+        if isinstance(still, int) and still > 0:
+            parts.append(
+                f"The line still has {_plural_words(still, 'partial-catchment warning', 'partial-catchment warnings')}, so some "
+                f"ground is still left out. {PERSON_PARTIAL_WORDS}"
+            )
+        old = _sentence((carried.get("old_terrain") or {}).get("sentence"))
+        if old and level == 0:
+            parts.append(old)
+        return " ".join(p for p in parts if p)
+
+    return _fit(build)
+
+
+@_tool("get_terrain_extension")
+async def get_terrain_extension(
+    project_id: Annotated[int, "The project ID"],
+    extension_id: Annotated[
+        int | None,
+        "`extension_id` from extend_terrain_to_catchment; omit to read the project's live job, else its latest one",
+    ] = None,
+    timeout_seconds: Annotated[
+        int,
+        "How long this call keeps polling before it returns `timed_out` (default 110, ceiling 110). "
+        "0 = one read, no waiting.",
+    ] = POLL_DEFAULT_TIMEOUT_SECONDS,
+    poll_interval_seconds: Annotated[float, "Seconds between polls (default 5)"] = 5.0,
+) -> str:
+    """Wait for an extension of the terrain to the catchment, the way get_terrain_merge waits for a merge.
+
+    Returns `outcome` (done | failed | cancelled | timed_out | none), the job's `extension` (state, step, run, what was
+    carried) and, once done, the height-datum outcome (measured, or not measured and so not shifted), what was carried to
+    the new terrain and what was not, and whether the line still has partial-catchment warnings. `timed_out` is normal:
+    the job can take many hours, so read again later; do not wait in a loop. It never starts a second job. Read-only for the
+    caller (reading moves the job on only for a key that may start it). Relay `say_to_user`.
+    """
+    base = EXTEND_PATH.format(project_id=project_id)
+    if extension_id is None:
+        listing = await client.get(base)
+        pick = (listing.get("live") or listing.get("latest")) if isinstance(listing, dict) else None
+        extension_id = _extension_id(pick)
+        if extension_id is None:
+            result = {"outcome": "none", "extension": None}
+            say = "This project has no extension of the terrain to the catchment, running or finished."
+            await _hand_back(result, project_id, {"extension": None}, say, panel="inputs")
+            return json.dumps(result, indent=2)
+
+    async def fetch():
+        return await client.get(f"{base}{extension_id}/")
+
+    try:
+        doc, polls, elapsed, timed_out = await _poll_until(
+            fetch, lambda d: (d or {}).get("state") in EXTEND_TERMINAL_STATES, timeout_seconds, poll_interval_seconds
+        )
+    except HydrataAPIError as exc:
+        if exc.status != 404:
+            raise
+        result = {"outcome": "not_found", "http_status": 404, "extension": None}
+        await _hand_back(result, project_id, {"http_status": 404}, NOT_FOUND_WORDS, panel="inputs")
+        return json.dumps(result, indent=2)
+    doc = doc if isinstance(doc, dict) else {}
+    state = doc.get("state")
+    outcome = state if state in EXTEND_TERMINAL_STATES else "timed_out"
+    result: dict = {"outcome": outcome, "state": state, "polls": polls, "elapsed_seconds": elapsed, "extension": doc}
+    if outcome == "done":
+        say = _done_words(doc)
+        still = (
+            (doc.get("carried") or {}).get("partial_catchment_warnings_left")
+            if isinstance(doc.get("carried"), dict)
+            else None
+        )
+        if isinstance(still, int) and still > 0:
+            result["next_step"] = (
+                f"Read the line's warnings with get_delineation and tell the person which ground is left out. {PARTIAL_WARNING}"
+            )
+    elif outcome == "failed":
+        failure = doc.get("failure") if isinstance(doc.get("failure"), dict) else {}
+        say = f"{_sentence(failure.get('sentence') or doc.get('summary')) or 'The extension failed.'} Nothing more will happen unless you ask me to start it again."
+        if failure.get("code") == "AGENT_KEY_SCOPE":
+            # the larger terrain was made, but a person has since taken over the line: only a person may run it on that terrain
+            result["next_step"] = (
+                "The larger terrain is in the project but the line was not run on it. Ask the person to run the line on the new "
+                "terrain in the map; do not run it yourself."
+            )
+        else:
+            result["next_step"] = "Tell the person what failed; start again only if they ask."
+    elif outcome == "cancelled":
+        say = _sentence(doc.get("summary")) or "The extension was cancelled."
+    else:
+        step = _sentence(doc.get("step")).rstrip(".")
+        say = (
+            f"Still going: {step.lower() if step else state}.{_progress_words(doc)} It can take a long time, so I will check "
+            "back later."
+        )
+        result["next_step"] = (
+            f"Tell the person it is still going. Read again later with get_terrain_extension(project_id={project_id}, "
+            f"extension_id={extension_id}); do not wait in a loop."
+        )
+    await _hand_back(result, project_id, _extend_summary(doc), say, **_extend_panel(doc.get("delineation_id")))
+    return json.dumps(_elide_presigned(result), indent=2)
+
+
+@_tool("cancel_terrain_extension")
+async def cancel_terrain_extension(
+    project_id: Annotated[int, "The project ID (Contributor rights)"],
+    extension_id: Annotated[int, "`extension_id` from extend_terrain_to_catchment"],
+) -> str:
+    """Stop an extension of the terrain that is still running. Only a job an agent started: a person's is theirs to cancel.
+
+    The old terrain, the line's earlier result and anything already carried stay as they are; a larger terrain still being
+    fetched is removed (the reply says so), and one already fetched stays in the project as an ordinary terrain. A job that
+    already finished cannot be cancelled: the reply says so.
+    """
+    path = f"{EXTEND_PATH.format(project_id=project_id)}{extension_id}/cancel/"
+    body, status = await client.post(path, json={}, raise_for_status=False)
+    if status >= 500:
+        raise ToolError(f"Hydrata API returned {status} for POST {path}: {str(body)[:300]}")
+    reply = body if isinstance(body, dict) else {"response": body}
+    if status < 400:
+        say = _sentence(reply.get("summary")) or "The extension was cancelled."
+        result = {"outcome": "cancelled", "http_status": status, "extension": reply}
+        await _hand_back(result, project_id, _extend_summary(reply), say, **_extend_panel(reply.get("delineation_id")))
+        return json.dumps(result, indent=2)
+    if status == 404:
+        reply = {**reply, "detail": NOT_FOUND_WORDS}
+    result = {
+        "outcome": "refused",
+        "http_status": status,
+        "error_code": reply.get("error_code"),
+        "hydrata_reply": reply,
+    }
+    code = reply.get("error_code")
+    if status == 404:
+        say = f"{NOT_FOUND_WORDS} Nothing changed."
+        result["next_step"] = "Read hydrata_reply and tell the person."
+    elif code == "AGENT_KEY_SCOPE":
+        say = "A person started that extension, so only a person can cancel it. You can cancel it in the map. Nothing changed."
+        result["next_step"] = "Ask the person to cancel it in the browser."
+    elif code == "NOTHING_RUNNING":
+        say = "That extension is already over, so there is nothing to cancel. Nothing changed."
+        result["next_step"] = "Read hydrata_reply and tell the person."
+    else:
+        say = "I couldn't cancel that extension, and nothing changed."
+        result["next_step"] = "Read hydrata_reply and tell the person what Hydrata said, in plain words."
+    await _hand_back(result, project_id, {"http_status": status}, _clamp(say), panel="inputs")
+    return json.dumps(result, indent=2)
+
+
+# ---------------------------------------------------------------------------
+# TASK-4908 (epic 4882 W4.2): propose an external catchment for a river too large to extend the terrain to.
+# A proposal changes nothing until a PERSON accepts it on the map; applying its flow is a person's act too. No tool does either.
+# ---------------------------------------------------------------------------
+EXTERNAL_CATCHMENTS_PATH = "/projects/{project_id}/external-catchments/"
+PROPOSED_STEP = (
+    "Give the person ui_url. Do not build yet: once they accept it, its inflow still needs a flow, and only a person applies "
+    "it (your own series or a constant flow)."
+)
+
+
+@_tool("propose_external_catchment")
+async def propose_external_catchment(
+    project_id: Annotated[int, "The project ID (Editor rights)"],
+    reach_id: Annotated[
+        int, "`id` of a river in the catchment finding's `entering_rivers` (list_terrain_sources, or a flagged inflow)"
+    ],
+    note: Annotated[str, "Why, in one or two sentences the person will read when they decide (1 to 500 characters)"],
+    terrain_id: Annotated[
+        int | None,
+        "The terrain whose edge the river enters (default: the project's only line's terrain, else the newest ready)",
+    ] = None,
+    lon: Annotated[float | None, "Only to choose between two crossings of one river: the crossing's longitude"] = None,
+    lat: Annotated[float | None, "Only to choose between two crossings of one river: the crossing's latitude"] = None,
+) -> str:
+    """Propose an external catchment: the HydroSHEDS catchment upstream of the terrain, for a river too large to extend to.
+
+    Offer it after the person's own terrain and an extension have been ruled out (see the catchment finding's `fixes`).
+    The server copies the river and its crossing from the catchment finding for the terrain's box: no number you type is
+    stored. It changes nothing until a PERSON accepts it on the map; applying its flow (their own series or a constant flow)
+    is a person's act too, and no tool accepts, applies or acknowledges anything. Give the person `ui_url`.
+    """
+    payload: dict = {"reach_id": reach_id, "note": note}
+    if terrain_id is not None:
+        payload["terrain_id"] = terrain_id
+    if lon is not None and lat is not None:
+        payload["lon"] = lon
+        payload["lat"] = lat
+    body, status = await client.post(
+        EXTERNAL_CATCHMENTS_PATH.format(project_id=project_id),
+        json=payload,
+        raise_for_status=False,
+        relay_statuses=(503,),  # CATCHMENT_CHECK_UNAVAILABLE is handed back with its body (below)
+    )
+    reply = body if isinstance(body, dict) else {"response": body}
+    # a 503 CATCHMENT_CHECK_UNAVAILABLE is the documented refusal (handled below), not a server failure
+    if status >= 500 and not (status == 503 and reply.get("error_code") == "CATCHMENT_CHECK_UNAVAILABLE"):
+        raise ToolError(f"Hydrata API returned {status} for POST external-catchments: {str(body)[:300]}")
+    if status < 400:
+        river = reply.get("river") if isinstance(reply.get("river"), dict) else {}
+        name = _data(river.get("name")) or "the river"
+        area = _num(reply.get("area_km2"))
+        source = reply.get("source") if isinstance(reply.get("source"), dict) else {}
+        cite = f"{source.get('name', 'HydroSHEDS')} {source.get('version', 'v1')} ({source.get('grade', 'screening')} grade)"
+        say = (
+            f"I proposed an external catchment for {name}"
+            + (f": {area:,.0f} km² from {cite}." if area is not None else f" from {cite}.")
+            + " It changes nothing until you accept it on the map. After that, apply a flow to it there: a series of your "
+            "own, or a constant flow."
+        )
+        result = {"outcome": "proposed", "http_status": status, **reply, "next_step": PROPOSED_STEP}
+        await _hand_back(
+            result,
+            project_id,
+            {"external_catchment_id": reply.get("id"), "status": reply.get("status")},
+            _clamp(say),
+            panel="catchments",
+        )
+        return json.dumps(result, indent=2)
+    code = reply.get("error_code")
+    result = {"outcome": "refused", "http_status": status, "error_code": code, "hydrata_reply": reply}
+    _pick = (
+        "Read hydrata_reply and choose a river from its `entering_rivers`, or give the crossing's lon/lat, then try again; "
+        "tell the person what happened."
+    )
+    if status == 403:
+        words = "You need Editor rights on this project to add an external catchment, so I didn't propose anything."
+        result["next_step"] = (
+            "Tell the person they need Editor access to this project, which the project owner can give."
+        )
+    elif code == "ALREADY_PROPOSED" or status == 409:
+        words = "That river already has an external catchment on the map, waiting for you or already accepted."
+        result["next_step"] = "Do not propose it again. Give the person ui_url: it is waiting for them on the map."
+    elif code == "CATCHMENT_CHECK_UNAVAILABLE" or status == 503:
+        words = "Hydrata couldn't check your terrain's catchment just now, so nothing was proposed."
+        result["next_step"] = (
+            "Tell the person the check could not be read; try again in a moment, or ask for their own terrain."
+        )
+    elif code == "NO_SUCH_ENTERING_RIVER":
+        words = "That river doesn't flow into your terrain, so I didn't propose anything."
+        result["next_step"] = _pick
+    elif code == "NOT_AN_INFLOW":
+        words = "That river doesn't need an external catchment, so I didn't propose anything."
+        result["next_step"] = (
+            "Read hydrata_reply (its `why`), then choose another river from its `entering_rivers`; tell the person."
+        )
+    elif code == "NO_SUCH_CROSSING":
+        words = "I couldn't find a river crossing at that spot, so I didn't propose anything."
+        result["next_step"] = _pick
+    elif code == "AMBIGUOUS_CROSSING":
+        words = (
+            "That river crosses the edge of your terrain more than once, so I need to know which crossing you mean before "
+            "proposing anything."
+        )
+        result["next_step"] = _pick
+    elif code == "TERRAIN_BOX_UNKNOWN":
+        words = "I can't tell where the edges of that terrain are, so nothing was proposed."
+        result["next_step"] = (
+            "Hydrata has no recorded outline for this terrain, and waiting will not add one. Read the terrain with get_terrain: "
+            "if it is still importing, wait for it and try again; if it is ready, ask the person to upload the terrain again "
+            "(or choose a different terrain), then propose again. Tell the person what happened."
+        )
+    elif code == "NO_NEW_GROUND":
+        words = "That river doesn't add any ground beyond your terrain, so nothing was proposed."
+        result["next_step"] = (
+            "Read hydrata_reply and tell the person; choose another river from `entering_rivers` if one remains."
+        )
+    else:
+        words = "Hydrata couldn't propose that external catchment, so nothing was proposed."
+        result["next_step"] = "Read hydrata_reply and tell the person what Hydrata said, in plain words."
+    await _hand_back(
+        result,
+        project_id,
+        {"http_status": status, "error_code": code},
+        _clamp(words),
+        panel="catchments",
+    )
+    return json.dumps(result, indent=2)

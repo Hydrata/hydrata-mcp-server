@@ -319,7 +319,8 @@ class TestTowradgiRoundTrip:
         )
         assert data["created_count"] == 1 and data["rejected_count"] == 1
         assert set(data["rejected"][0]["problems"]) == {"observed_start", "flood_name"}
-        assert "which flood" in data["say_to_user"] and "ask the user" in data["say_to_user"]
+        assert "which flood" in data["say_to_user"] and "ask the user" not in data["say_to_user"].lower()
+        assert "Ask the person which flood" in data["next_step"]
 
     async def test_add_and_update_descriptions_say_a_date_or_flood_name_is_needed(self, _server):
         async with _asgi_client(_server) as c:

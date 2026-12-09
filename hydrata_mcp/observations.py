@@ -391,9 +391,9 @@ async def add_observations(
             isinstance(r.get("problems"), dict) and {"observed_start", "flood_name"} <= set(r["problems"])
             for r in rejected
         ):
-            say += (
-                " A Flood mark or Dry point must say which flood it is: ask the user which flood "
-                "(its name, or the dates it was observed) and send flood_name or "
+            say += " A Flood mark or Dry point must say which flood it is."
+            result["next_step"] = (
+                "Ask the person which flood it is (its name, or the dates it was observed) and send flood_name or "
                 "observed_start / observed_end; never guess a date."
             )
     if stopped is not None:

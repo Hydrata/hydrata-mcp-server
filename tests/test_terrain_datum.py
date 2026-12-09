@@ -118,14 +118,15 @@ async def test_only_inferred_tells_the_agent_to_ask_the_user_not_to_relay_the_gu
     assert datum["declared"] is None and datum["recorded"] is None
     assert datum["effective_source"] == "inferred"
     say = data["say_to_user"]
-    assert "Ask the user which vertical datum" in say and "guess" in say and "not tell" in say
+    assert "guess" in say and "Ask the user" not in say
+    assert "Ask the person which vertical datum" in data["next_step"] and "not tell" in data["next_step"]
 
 
 @respx.mock
 async def test_no_datum_at_all_asks_the_user(_server):
     data = await _get(_server, _ready())
     assert data["vertical_datum"]["effective"] is None
-    assert "ask the user" in data["say_to_user"].lower()
+    assert "ask the user" not in data["say_to_user"].lower() and "Ask the person which datum" in data["next_step"]
 
 
 @respx.mock
@@ -141,7 +142,7 @@ async def test_an_unknown_inference_is_no_inference_and_asks_the_user(_server):
     data = await _get(_server, _ready(vertical_datum={"datum_guess": "unknown", "confidence": 0.0, "basis": None}))
     datum = data["vertical_datum"]
     assert datum["inferred"] is None and datum["effective"] is None
-    assert "guesses" not in data["say_to_user"] and "ask the user" in data["say_to_user"].lower()
+    assert "guesses" not in data["say_to_user"] and "Ask the person which datum" in data["next_step"]
 
 
 @respx.mock
@@ -364,4 +365,8 @@ async def test_get_terrain_without_a_levels_datum_names_set_levels_datum(_server
     """D7: the terrain exists, so the agent records the levels datum on the project, not by fetching terrain again."""
     data = await _get(_server, _ready(metadata={"vertical_datum_declared": "ahd"}, levels_datum=None))
     say = data["say_to_user"]
-    assert "set_levels_datum" in say and "create_terrain_from_source" not in say
+    assert (
+        "set_levels_datum" in data["next_step"]
+        and "set_levels_datum" not in say
+        and "create_terrain_from_source" not in say
+    )
