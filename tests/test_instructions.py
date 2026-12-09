@@ -165,7 +165,9 @@ def test_instructions_v2_negative_control_the_duration_patterns_have_teeth():
 # needs a comment naming the task.
 # TASK-4922 (09-12-26): raised 11130 -> 12284 after folding main 9518b1e (epic 4882) into epic 4919; 4882's
 # terrain-extension guidance is added after the rules, which still open the text (263-1385).
-INSTRUCTIONS_LENGTH_CAP = 12284
+# TASK-4814 (09-12-26): raised 12284 -> 12964 after folding main 5cc8c4fc (epic 4919) into epic 4814; 4814's design-flow
+# guidance is added after the rules, which still open the text. Trimming it back is a filed follow-up.
+INSTRUCTIONS_LENGTH_CAP = 12964
 SAFETY_RULES_FIRST_CHARS = 2000
 
 

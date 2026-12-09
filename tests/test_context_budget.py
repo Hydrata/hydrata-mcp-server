@@ -15,6 +15,9 @@ CAP history:
   get_terrain_extension +1639, cancel_terrain_extension +1034), longer list_terrain_sources (+1960),
   create_terrain_from_source (+831), build_scenario (+642), list_open_items (+221), and instructions
   11130 -> 12284 chars (all after the four safety rules, which still sit at 263-1385).
+- TASK-4814 (09-12-26): raised 164506 -> 184021 (+19515) after folding main 5cc8c4fc (epic 4919, v0.6.0) into epic 4814
+  (design flows: hydrograph, IDF, flow-estimate, inflow and design-criteria tools incl. TASK-5081 soil_moisture).
+  Trimming 4814's descriptions back is a filed follow-up.
 """
 
 import json
@@ -23,7 +26,7 @@ import pytest
 
 from tests.helpers import reload_server
 
-CAP = 164506  # bytes: re-measured 09-12-26 on epic 4919 + epic 4882 (see CAP history above)
+CAP = 184021  # bytes: re-measured 09-12-26 on epic 4814 + epic 4919 + epic 4882 (see CAP history above)
 
 
 async def _connect_payload_bytes(server) -> int:
