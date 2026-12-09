@@ -330,8 +330,9 @@ class HydrataClient:
         except ValueError:
             return {"response": resp.text.strip()[:1000]}
 
-    async def get(self, path: str, params: dict | None = None) -> Any:
-        resp = await self._send("GET", f"{self._base}{path}", path, params=params)
+    async def get(self, path: str, params: dict | None = None, timeout: float | None = None) -> Any:
+        extra = {"timeout": httpx.Timeout(timeout, connect=10.0)} if timeout else {}
+        resp = await self._send("GET", f"{self._base}{path}", path, params=params, **extra)
         return resp.json()
 
     async def get_from_origin(self, path: str, params: dict | None = None) -> Any:

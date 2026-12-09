@@ -28,7 +28,7 @@ def _rows(capsys):
 async def test_suggest_capability_is_tool_36_with_read_only_annotations(_server):
     tools = await _server.mcp.list_tools()
     assert (
-        len(tools) == 61  # +TASK-4716 get_flow_estimates
+        len(tools) == 65  # +TASK-4716 get_flow_estimates
     )  # +TASK-4666 dismiss_warning; +TASK-4592 list_open_items; +TASK-4489 get_stream_corridor; +TASK-4487 propose_culvert_openings; +TASK-4486 the four sub-catchment tools
     (tool,) = [t for t in tools if t.name == "suggest_capability"]
     annotations = tool.to_mcp_tool().annotations
