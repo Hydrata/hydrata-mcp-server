@@ -2326,4 +2326,4 @@ async def test_instructions_say_the_upstream_catchment_is_included_by_default_an
 
     text = _common.mcp.instructions or ""
     assert "includes the whole upstream catchment by default" in text
-    assert "Only a person leaves it out, with a reason" in text and "an agent key is refused" in text
+    assert "leave out or include again any part of a catchment yourself: only a person does, with a reason" in text
