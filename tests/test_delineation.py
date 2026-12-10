@@ -1195,7 +1195,7 @@ def test_ui_url_for_a_delineation_is_panel_catchments_and_line(env_vars):
     reload_server()
     from hydrata_mcp import _helpers
 
-    assert _helpers.HAND_BACK_PARAM_ORDER == ("panel", "layer", "scenario", "run", "kind", "line", "proposal")
+    assert _helpers.HAND_BACK_PARAM_ORDER == ("panel", "layer", "scenario", "run", "kind", "line", "proposal", "step")
     url = _helpers._ui_url(77, panel="catchments", line=9)
     assert url.endswith("/catalogue/#/map/77?panel=catchments&line=9")
 
