@@ -1195,7 +1195,7 @@ def test_ui_url_for_a_delineation_is_panel_catchments_and_line(env_vars):
     reload_server()
     from hydrata_mcp import _helpers
 
-    assert _helpers.HAND_BACK_PARAM_ORDER == ("panel", "layer", "scenario", "run", "kind", "line", "proposal")
+    assert _helpers.HAND_BACK_PARAM_ORDER == ("panel", "layer", "scenario", "run", "kind", "line", "proposal", "step")
     url = _helpers._ui_url(77, panel="catchments", line=9)
     assert url.endswith("/catalogue/#/map/77?panel=catchments&line=9")
 
@@ -1498,7 +1498,7 @@ async def test_sections_get_delineation_names_the_side_used_per_section_and_the_
     respx.get(ONE).mock(return_value=httpx.Response(200, json=_sided()))
     data = await _read(_server, timeout_seconds=0)
     say = data["say_to_user"]
-    assert "Upstream side, 2 sections: CH 5+000 to CH 5+081: right, 12.5 ha in, 0.4 ha out; " in say
+    assert "Catchment side, 2 sections: CH 5+000 to CH 5+081: right, 12.5 ha in, 0.4 ha out; " in say
     assert "CH 5+081 to CH 5+900: left, 3.2 ha in, 8.3 ha out. Sides chosen automatically." in say
     assert LEFT_OUT in say
     assert [s["side"] for s in data["sections"]] == ["right", "left"]
@@ -1524,7 +1524,7 @@ async def test_sections_a_result_made_before_sides_says_to_run_it_again(_server)
     respx.get(ONE).mock(return_value=httpx.Response(200, json=doc))
     data = await _read(_server, timeout_seconds=0)
     assert data["sections"] is None
-    assert "No upstream-side sections: this result predates them. Run it again" in data["say_to_user"]
+    assert "No catchment-side sections: this result predates them. Run it again" in data["say_to_user"]
 
 
 @respx.mock
@@ -1534,10 +1534,10 @@ async def test_sections_an_agent_passes_a_side_for_a_new_line_and_is_told_which(
     post = respx.post(LIST).mock(return_value=httpx.Response(202, json=_summary()))
     data = _tool_json(await _call_as_caller(_server, "delineate_catchments", {**NEW_ARGS, "side": "left"}))
     assert json.loads(post.calls[0].request.content)["side"] == "left"
-    assert "Upstream side: left, as asked." in data["say_to_user"]
+    assert "Catchment side: left, as asked." in data["say_to_user"]
     plain = _tool_json(await _call_as_caller(_server, "delineate_catchments", NEW_ARGS))
     assert "side" not in json.loads(post.calls[1].request.content)
-    assert "Upstream side: automatic. The result names the side per section." in plain["say_to_user"]
+    assert "Catchment side: automatic. The result names the side per section." in plain["say_to_user"]
 
 
 @respx.mock

@@ -1004,7 +1004,7 @@
       "readOnlyHint": false,
       "title": "Make catchments from a delineation line, or change its settings"
     },
-    "description": "Make catchments from a delineation line on the project's terrain, or change the settings of your own.\n\nA NEW delineation starts a job and returns AT ONCE with `delineation_id`, `ui_url` (the map on this line's\nCatchments pane) and the `estimate` (cells, resolution, where it runs, expected time range); follow it with\nget_delineation. It never waits on a run. Nothing is confirmed: what you make is unreviewed until a person\nconfirms it in the browser. No tool ticks a diversion or confirms; only a person confirms. A diversion an agent\nticks waits until a person accepts it on the map. There is no tool that deletes a delineation or moves its line.\n\nThe line has an upstream side for each section (`side`): Hydrata adopts the side most ground arrives from unless\nyou pass one, and ground on a section's downstream side is left out (one sentence says how much). Every reply with a\nresult names the side used per section; relay it.\n\nWith `delineation_id`: changing the name, start chainage, either area or the side regroups the stored result without\nrepeating the terrain step (no new job). A person's diversion ticks survive the change: they are re-applied and\nmarked check again until a person checks them; say so. A delineation a person made or confirmed is refused in\nwords. `run_again=True` runs the line again; its result replaces the one shown.\n\nEvery run is High resolution, at the terrain's own resolution, on the line itself. A big terrain runs on AWS Batch\nand can take many hours; the person can close the map. Say the estimate first (`estimate_only`). A project has one\nline unless the person turns \"More than one line\" on in the browser: a second line is refused in words.",
+    "description": "Make catchments from a delineation line on the project's terrain, or change the settings of your own.\n\nA NEW delineation starts a job and returns AT ONCE with `delineation_id`, `ui_url` (the map on this line's\nCatchments pane) and the `estimate` (cells, resolution, where it runs, expected time range); follow it with\nget_delineation. It never waits on a run. Nothing is confirmed: what you make is unreviewed until a person\nconfirms it in the browser. No tool ticks a diversion or confirms; only a person confirms. A diversion an agent\nticks waits until a person accepts it on the map. There is no tool that deletes a delineation or moves its line.\n\nThe line has a catchment side for each section (`side`): Hydrata adopts the side most ground arrives from unless\nyou pass one, and ground on a section's downstream side is left out (one sentence says how much). Every reply with a\nresult names the side used per section; relay it.\n\nWith `delineation_id`: changing the name, start chainage, either area or the side regroups the stored result without\nrepeating the terrain step (no new job). A person's diversion ticks survive the change: they are re-applied and\nmarked check again until a person checks them; say so. A delineation a person made or confirmed is refused in\nwords. `run_again=True` runs the line again; its result replaces the one shown.\n\nEvery run is High resolution, at the terrain's own resolution, on the line itself. A big terrain runs on AWS Batch\nand can take many hours; the person can close the map. Say the estimate first (`estimate_only`). A project has one\nline unless the person turns \"More than one line\" on in the browser: a second line is refused in words.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -1101,7 +1101,7 @@
             }
           ],
           "default": null,
-          "description": "Upstream side looking from the line's start to its end: 'left', 'right', or 'automatic' (default: each section takes the side most ground arrives from). Pass a side only when the person said which side the water comes from. The reply names the side per section."
+          "description": "Catchment side looking from the line's start to its end: 'left', 'right', or 'automatic' (default: each section takes the side most ground arrives from). Pass a side only when the person said which side the water comes from. The reply names the side per section."
         },
         "sources": {
           "anyOf": [
@@ -1151,6 +1151,78 @@
     },
     "name": "delineate_catchments",
     "title": "Make catchments from a delineation line, or change its settings"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Derive a design storm as a rainfall series"
+    },
+    "description": "Store a design storm as ONE new rainfall series (mm/hr, gross rain) with its provenance, under your agent key, so a\nperson reviews it before a build. Preview first and say the table, depth and peak to the person. It attaches to\nnothing: attaching a series to a scenario's rainfall is a person's act. A duration or AEP outside the table is\nrefused. Not an ARR ensemble. ARR 2019 covers Australia (2016 IFD; Hydrata does not fetch the IFD).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "aep_pct": {
+          "description": "AEP in percent, e.g. 1",
+          "type": "number"
+        },
+        "duration_min": {
+          "description": "Duration in whole minutes",
+          "type": "integer"
+        },
+        "idf_table_id": {
+          "description": "The IDF table's id (get_idf_table): the one the person chose",
+          "type": "integer"
+        },
+        "name": {
+          "default": "",
+          "description": "Series name; leave out for a generated one",
+          "type": "string"
+        },
+        "pattern": {
+          "default": "alternating_block",
+          "description": "Pattern key (list_temporal_patterns); alternating_block is exact to the table",
+          "enum": [
+            "alternating_block",
+            "SCS_TYPE_I",
+            "SCS_TYPE_IA",
+            "SCS_TYPE_II",
+            "SCS_TYPE_III",
+            "HUFF",
+            "HUFF_Q1",
+            "HUFF_Q2",
+            "HUFF_Q3",
+            "HUFF_Q4"
+          ],
+          "type": "string"
+        },
+        "peak_position": {
+          "default": 0.5,
+          "description": "alternating_block only: where the peak falls, 0 to 1",
+          "type": "number"
+        },
+        "project_id": {
+          "description": "The project ID (Contributor rights or above)",
+          "type": "integer"
+        },
+        "timestep_min": {
+          "description": "Timestep in whole minutes; the duration must be a multiple of it",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id",
+        "idf_table_id",
+        "aep_pct",
+        "duration_min",
+        "timestep_min"
+      ],
+      "type": "object"
+    },
+    "name": "derive_design_storm",
+    "title": "Derive a design storm as a rainfall series"
   },
   {
     "annotations": {
@@ -1551,7 +1623,7 @@
       "readOnlyHint": true,
       "title": "Get the project's design criteria"
     },
-    "description": "Read the project's Design criteria: the engineer's design basis for working out flows (the minor and major\nstorms as AEP %, the time of concentration formula or 'not set', the runoff coefficients C, the rainfall (IDF)\ntable, the Minimum time of concentration `min_tc_min`: a shorter time is rounded up to it, usually 5 or 10 min,\nsensitivity, notes, the levels datum) and its warnings. Read them before\nexplaining or working out flows. Reads only: only a person changes the criteria, in the browser; relay the link.\nEach warning carries its subject_type ('design_criteria'), subject_id (the project) and fingerprint: dismiss one you\nhave checked with dismiss_warning, under the person's grant.",
+    "description": "Read the project's Design criteria: the engineer's design basis for working out flows (the minor and major\nstorms as AEP %, the time of concentration formula or 'not set', the runoff coefficients C, the rainfall (IDF)\ntable, the Minimum time of concentration `min_tc_min`: a shorter time is rounded up to it, usually 5 or 10 min,\nsensitivity, notes, the levels datum, `soil_moisture`: AMC I dry, II average or III wet, which hydrograph runs\napply to every curve number) and its warnings. Read them before\nexplaining or working out flows. Reads only: only a person changes the criteria, in the browser; relay the link.\nEach warning carries its subject_type ('design_criteria'), subject_id (the project) and fingerprint: dismiss one you\nhave checked with dismiss_warning, under the person's grant.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -1655,6 +1727,115 @@
     },
     "name": "get_flow_hydrograph",
     "title": "Flow across a line for a run"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Read one hydrograph run"
+    },
+    "description": "Read one hydrograph run: status, who asked, the engine line, whether it is a Draft (and the values not accepted),\nand the results: one event gives each location's peak (m3/s) and time; an ensemble gives, per duration and location,\nthe Min, Max and Mean or Median of the patterns, and each location's critical duration. Quote numbers with their\nlocation, duration and statistic. Only a person switches Mean or Median, in Hydrata. Read-only.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "description": "The project ID",
+          "type": "integer"
+        },
+        "run_id": {
+          "description": "The run's `id` (list_hydrograph_runs)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id",
+        "run_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_hydrograph_run",
+    "title": "Read one hydrograph run"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Read the hydrograph settings of sub-catchments"
+    },
+    "description": "Read a set of sub-catchments' hydrograph settings: each value with its unit, its source (typed, or a default and\nwhere it comes from), whether a person accepted it, and any open proposal; the methods, Snyder's Ct and Cp, each reach\nand each diversion. `unaccepted` lists the keys not accepted: a run made from them is a Draft. To change a value, use\npropose_hydrograph_value; only a person accepts. Read-only.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "description": "The project ID",
+          "type": "integer"
+        },
+        "sub_catchments_id": {
+          "description": "The set's `sub_catchments_id`",
+          "type": "integer"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Version number (default: the draft, else the latest confirmed)"
+        }
+      },
+      "required": [
+        "project_id",
+        "sub_catchments_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_hydrograph_settings",
+    "title": "Read the hydrograph settings of sub-catchments"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Read the project's rainfall (IDF) tables"
+    },
+    "description": "Read the project's rainfall (IDF) tables, or one: depth (mm) and intensity (mm/hr) by AEP % and duration, the\ngrade, source and provenance, whether it is a climate-change variant or written by an agent, and which table the\nperson chose in Design criteria. Read-only. ARR 2019 covers Australia: a person imports its 2016 IFD (Bureau of\nMeteorology) as a table; Hydrata does not fetch the IFD. Elsewhere a table is a person's import or derived from GPEX\n(3 h and longer). No tool adds or chooses a table: only a person does, in Hydrata.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "description": "The project ID",
+          "type": "integer"
+        },
+        "table_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "One table's id; leave out for every table"
+        }
+      },
+      "required": [
+        "project_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_idf_table",
+    "title": "Read the project's rainfall (IDF) tables"
   },
   {
     "annotations": {
@@ -2159,6 +2340,43 @@
       "idempotentHint": true,
       "openWorldHint": false,
       "readOnlyHint": true,
+      "title": "List a project's hydrograph runs"
+    },
+    "description": "List a project's hydrograph runs, newest first: AEP, durations, patterns, events, who asked (a person, or an agent\non whose key), status, engine line, whether it is a Draft or out of date, and the Mean or Median shown. Times are UTC.\nRead-only.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "description": "The project ID",
+          "type": "integer"
+        },
+        "sub_catchments_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only this set's runs (default: every set)"
+        }
+      },
+      "required": [
+        "project_id"
+      ],
+      "type": "object"
+    },
+    "name": "list_hydrograph_runs",
+    "title": "List a project's hydrograph runs"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
       "title": "List a project's input layers"
     },
     "description": "List every input layer row of a project, per kind, with whether it has features.\n\nFor each of boundary, friction, inflow, rainfall, building, mesh_region and culvert:\nthe rows (`row_id`, `title`, `gn_layer` — the dataset pk — and\n`dataset_alternate`, the `workspace:name` WFS typename), `authored_method`\n(the one-line account an agent gave of how it made the layer; null when\nnobody said) and `has_features`.\n`has_features` is the API's own answer for every kind. It is null only when\na row's record does not carry it: treat null as unknown, not as empty. A row\nwith no `gn_layer` has no layer yet (`has_features` false). Use the row ids with\ncreate_scenario; this is the listing primitive — no need to probe files.",
@@ -2326,6 +2544,31 @@
     },
     "name": "list_runs",
     "title": "List a project's runs"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List the project's temporal patterns"
+    },
+    "description": "List the project's temporal pattern items (how a design storm's depth spreads over time; a shape that fits any\nduration) and the built-in keys preview_design_storm and derive_design_storm take.\nARR's ten temporal patterns per duration are NOT listed: only a hydrograph run uses them. Read-only.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "description": "The project ID",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id"
+      ],
+      "type": "object"
+    },
+    "name": "list_temporal_patterns",
+    "title": "List the project's temporal patterns"
   },
   {
     "annotations": {
@@ -2509,6 +2752,129 @@
     },
     "name": "presign_terrain_upload",
     "title": "Get a terrain upload URL"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Preview a design storm"
+    },
+    "description": "Preview a design storm: the table's depth for the AEP and duration, spread by one pattern into a hyetograph\n(mm/hr). Nothing is stored. Say the table (name and source), AEP, duration, total depth and peak. A duration or AEP\noutside the table is refused. It is gross rain (before losses), not an ARR ensemble. Read-only.\nARR 2019 covers Australia (2016 IFD; Hydrata does not fetch the IFD).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "aep_pct": {
+          "description": "AEP in percent, e.g. 1",
+          "type": "number"
+        },
+        "duration_min": {
+          "description": "Duration in whole minutes",
+          "type": "integer"
+        },
+        "idf_table_id": {
+          "description": "The IDF table's id (get_idf_table): the one the person chose",
+          "type": "integer"
+        },
+        "pattern": {
+          "default": "alternating_block",
+          "description": "Pattern key (list_temporal_patterns); alternating_block is exact to the table",
+          "enum": [
+            "alternating_block",
+            "SCS_TYPE_I",
+            "SCS_TYPE_IA",
+            "SCS_TYPE_II",
+            "SCS_TYPE_III",
+            "HUFF",
+            "HUFF_Q1",
+            "HUFF_Q2",
+            "HUFF_Q3",
+            "HUFF_Q4"
+          ],
+          "type": "string"
+        },
+        "peak_position": {
+          "default": 0.5,
+          "description": "alternating_block only: where the peak falls, 0 to 1",
+          "type": "number"
+        },
+        "project_id": {
+          "description": "The project ID",
+          "type": "integer"
+        },
+        "timestep_min": {
+          "description": "Timestep in whole minutes; the duration must be a multiple of it",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id",
+        "idf_table_id",
+        "aep_pct",
+        "duration_min",
+        "timestep_min"
+      ],
+      "type": "object"
+    },
+    "name": "preview_design_storm",
+    "title": "Preview a design storm"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Preview a hydrograph run's event count"
+    },
+    "description": "Preview a hydrograph run: how many events it would run (AEPs x durations x patterns), at no cost; nothing is\nstored or started. Say the count to the person before request_hydrograph_run. Read-only.\nThe rain is the project's design rainfall: the IDF table a person chose, spread in Australia by the ten ARR 2019\npatterns (an ensemble), elsewhere by one pattern. ARF is opt-in (`arf`). Losses: IL/CL in Australia, curve number\nelsewhere; no pre-burst, no baseflow. No flood scenarios use these hydrographs yet.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "aep_pcts": {
+          "description": "AEPs in percent, e.g. [10, 1]",
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "arf": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Opt-in areal reduction factors {duration_min: factor, above 0 and at most 1}; leave out for none. Pass only with the person's say-so and state the factors"
+        },
+        "durations_min": {
+          "description": "Durations in whole minutes, e.g. [60, 120]",
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "project_id": {
+          "description": "The project ID",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id",
+        "aep_pcts",
+        "durations_min"
+      ],
+      "type": "object"
+    },
+    "name": "preview_hydrograph_run",
+    "title": "Preview a hydrograph run's event count"
   },
   {
     "annotations": {
@@ -2740,6 +3106,95 @@
       "idempotentHint": false,
       "openWorldHint": false,
       "readOnlyHint": false,
+      "title": "Propose a hydrograph value (a person accepts it)"
+    },
+    "description": "Propose one hydrograph setting with its basis. It changes nothing: a person must accept it in Hydrata;\nyou cannot accept, revert, reject or edit a value, and no tool does. A newer proposal for the same key replaces your open one.\nTell the person it is waiting and what it would change (the reply gives before and after).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "description": "REQUIRED, 1 to 300 characters: the measurement, source or reasoning a person can check",
+          "type": "string"
+        },
+        "key": {
+          "description": "As get_hydrograph_settings names it: `transform`, `loss_method`, `reach_speed_m_s`, `snyder`, `reach:R<node>` or `diversion:D<node>`",
+          "type": "string"
+        },
+        "project_id": {
+          "description": "The project ID (Contributor rights or above)",
+          "type": "integer"
+        },
+        "sub_catchments_id": {
+          "description": "The set's `sub_catchments_id`",
+          "type": "integer"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "items": {
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            }
+          ],
+          "description": "A method name for `transform` or `loss_method`; m/s for `reach_speed_m_s`; else an object of the fields to set, e.g. {\"speed\": 2.0}. A diversion table is [inflow, diverted] pairs in m3/s: {\"kind\": \"table\", \"table\": [[0, 0], [10, 5]]}. A reach's lag_min comes from its length and speed: propose those."
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Default: the draft, else the latest confirmed"
+        }
+      },
+      "required": [
+        "project_id",
+        "sub_catchments_id",
+        "key",
+        "value",
+        "basis"
+      ],
+      "type": "object"
+    },
+    "name": "propose_hydrograph_value",
+    "title": "Propose a hydrograph value (a person accepts it)"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
       "title": "Propose a new boundary between two sub-catchments"
     },
     "description": "Propose a new boundary between two sub-catchments (a dragged boundary). It is filed WAITING: the draft shows it, and\nonly a person decides it on the map (Keep as drawn, or Make the terrain agree, where the two sub-catchments take the\nground the terrain gives them with a drainage barrier on the line; the terrain itself does not change), or undoes it.\nThe sub-catchments cannot be confirmed while it waits. Read the two outlines first (get_sub_catchments with\noutlines_of) and the ground (terrain_profile), and use it only when you can say why water goes this way and the\nterrain does not show it. Tell the user it is waiting and give them the link (`ui_url`).",
@@ -2841,6 +3296,76 @@
     },
     "name": "read_input_layer",
     "title": "Read the features of a project input layer"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Ask for a hydrograph run (starts a model job; credited in Project History)"
+    },
+    "description": "Ask for a hydrograph run of a set of sub-catchments on the design rainfall (as preview_hydrograph_run describes).\nIt starts a model job at no cost to the project; say the event count to the person first. It is credited in Project\nHistory to the key's owner, and is a Draft while it uses values not accepted. The same inputs as a live run return\nthat run. It starts on the Mean; only a person switches it to the Median. Poll with get_hydrograph_run.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "aep_pct": {
+          "description": "AEP in percent, e.g. 1. One AEP per run: ask for each by itself",
+          "type": "number"
+        },
+        "arf": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Opt-in areal reduction factors {duration_min: factor}; leave out for none. Pass only with the person's say-so"
+        },
+        "durations_min": {
+          "description": "Durations in whole minutes, e.g. [60, 120]",
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "project_id": {
+          "description": "The project ID (Contributor rights or above)",
+          "type": "integer"
+        },
+        "sub_catchments_id": {
+          "description": "The set's `sub_catchments_id`",
+          "type": "integer"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Default: the draft, else the latest confirmed"
+        }
+      },
+      "required": [
+        "project_id",
+        "sub_catchments_id",
+        "aep_pct",
+        "durations_min"
+      ],
+      "type": "object"
+    },
+    "name": "request_hydrograph_run",
+    "title": "Ask for a hydrograph run (starts a model job; credited in Project History)"
   },
   {
     "annotations": {

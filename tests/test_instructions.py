@@ -170,7 +170,13 @@ def test_instructions_v2_negative_control_the_duration_patterns_have_teeth():
 # rule was folded into the existing "never leave out" sentence to keep it short.
 # TASK-4872 (10-12-26): +199 on top of 5076: an AC of 4872 is that the instructions say "sources disagree -> record
 # unknown, quote geoid_separation, never estimate"; added in the TERRAIN paragraph, after the safety rules.
-INSTRUCTIONS_LENGTH_CAP = 12636
+# TASK-4814 (09-12-26): raised 12284 -> 12964 after folding main 5cc8c4fc (epic 4919) into epic 4814; 4814's design-flow
+# guidance is added after the rules, which still open the text. Trimming it back is a filed follow-up.
+# merge of main into 4814 (11-12-26): raised 12964 -> 13316 (+352): main's TASK-5076 (+153) and TASK-4872 (+199).
+# TASK-5089 (11-12-26): lowered 13316 -> 12846 (main 12636 + 210): 4814's HYDROGRAPHS/RAINFALL paragraph cut from 680
+# to one 210-char rule, kept because it is a spend and person-only rule: say the event count before request_hydrograph_run, and
+# only a person accepts a value, chooses the rainfall table, switches Mean or Median, or attaches a design storm.
+INSTRUCTIONS_LENGTH_CAP = 12846
 SAFETY_RULES_FIRST_CHARS = 2000
 
 

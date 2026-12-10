@@ -3,7 +3,7 @@
 get_design_criteria - the engineer's design basis (hydrata GET /api/v2/anuga/projects/<pid>/design-criteria/): the minor
                       and major storms (AEP), the time of concentration formula (or 'not set'), the runoff coefficients,
                       the rainfall (IDF) table, the minimum time of concentration, whether the sensitivity is shown, the
-                      notes, the levels datum and the warnings, each with what dismiss_warning needs. It reads only:
+                      notes, the levels datum, the soil moisture (AMC I / II / III, TASK-5081) and the warnings, each with what dismiss_warning needs. It reads only:
                       only a person changes the criteria (Hydrata refuses an agent key that tries, AGENT_KEY_SCOPE), in
                       the browser. A warning is advice: an agent may dismiss one it has checked (dismiss_warning, subject
                       'design_criteria', the project's id), under the person's grant.
@@ -41,6 +41,16 @@ def _table(doc: dict):
     }
 
 
+# TASK-5081: soil moisture before the storm (antecedent moisture condition); a Hydrata older than it is Average (II)
+SOIL_WORDS = {"I": "Dry (AMC I)", "II": "Average (AMC II)", "III": "Wet (AMC III)"}
+
+
+def _soil(doc: dict) -> dict:
+    value = doc.get("antecedent_moisture") or "II"
+    names = {c.get("value"): c.get("name") for c in doc.get("antecedent_moisture_choices") or [] if isinstance(c, dict)}
+    return {"value": value, "name": names.get(value) or SOIL_WORDS.get(value, value)}
+
+
 def _warning(project_id, w: dict) -> dict:
     return {
         "code": w.get("code"),
@@ -65,6 +75,7 @@ def criteria_view(project_id, doc: dict) -> dict:
         "min_tc_min": doc.get("min_tc_min"),
         "show_sensitivity": doc.get("show_sensitivity"),
         "notes": _data(str(doc.get("notes") or "")),
+        "soil_moisture": _soil(doc),
         "levels_datum": doc.get("levels_datum") or NOT_SET,
         "starting_values_accepted": doc.get("starting_values_accepted"),
         "updated_at": doc.get("updated_at"),
@@ -80,7 +91,7 @@ def _say(view: dict) -> str:
     formula_words = formula["name"] if isinstance(formula, dict) else NOT_SET
     text = (
         f"Design criteria: minor storm {storms['minor_aep_pct']}% AEP, major {storms['major_aep_pct']}% AEP; time of "
-        f"concentration formula {formula_words}."
+        f"concentration formula {formula_words}; soil moisture {view['soil_moisture']['name']}."
     )
     n = view["open_warning_count"]
     if n:
@@ -95,7 +106,8 @@ async def get_design_criteria(
     """Read the project's Design criteria: the engineer's design basis for working out flows (the minor and major
     storms as AEP %, the time of concentration formula or 'not set', the runoff coefficients C, the rainfall (IDF)
     table, the Minimum time of concentration `min_tc_min`: a shorter time is rounded up to it, usually 5 or 10 min,
-    sensitivity, notes, the levels datum) and its warnings. Read them before
+    sensitivity, notes, the levels datum, `soil_moisture`: AMC I dry, II average or III wet, which hydrograph runs
+    apply to every curve number) and its warnings. Read them before
     explaining or working out flows. Reads only: only a person changes the criteria, in the browser; relay the link.
     Each warning carries its subject_type ('design_criteria'), subject_id (the project) and fingerprint: dismiss one you
     have checked with dismiss_warning, under the person's grant.

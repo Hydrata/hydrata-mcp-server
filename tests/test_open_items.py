@@ -328,6 +328,12 @@ CRITERIA_DOC = {
     "min_tc_min": 5.0,
     "show_sensitivity": False,
     "notes": "Council IFD 2019.",
+    "antecedent_moisture": "III",
+    "antecedent_moisture_choices": [
+        {"value": "I", "name": "Dry (AMC I)"},
+        {"value": "II", "name": "Average (AMC II)"},
+        {"value": "III", "name": "Wet (AMC III)"},
+    ],
     "levels_datum": {"datum": "AHD", "label": "AHD", "declared_by": "dave", "declared_at": "2026-11-28T00:00:00"},
     "updated_at": "2026-11-28T01:00:00+00:00",
     "tc_formulas": [{"value": "kirpich", "name": "Kirpich"}, {"value": "bransby_williams", "name": "Bransby Williams"}],
@@ -360,6 +366,9 @@ async def test_get_design_criteria_reads_every_criterion_and_each_warning_carrie
     assert data["open_warning_count"] == 1
     assert "Only a person changes the design criteria" in data["rule"] and "dismiss_warning" in data["rule"]
     assert "Kirpich" in data["say_to_user"] and "1 warning open" in data["say_to_user"]
+    # TASK-5081: the soil moisture (AMC) the HEC-HMS curve numbers are converted to
+    assert data["soil_moisture"] == {"value": "III", "name": "Wet (AMC III)"}
+    assert "soil moisture Wet (AMC III)" in data["say_to_user"]
 
 
 @respx.mock
@@ -370,6 +379,15 @@ async def test_get_design_criteria_says_not_set_for_no_formula_and_no_table(_ser
     data = _tool_json(await _call_as_caller(_server, "get_design_criteria", {"project_id": 42}))
     assert data["tc_formula"] == data["rainfall_table"] == data["levels_datum"] == "not set"
     assert data["open_warning_count"] == 0 and "formula not set" in data["say_to_user"]
+
+
+@respx.mock
+async def test_get_design_criteria_reads_average_soil_when_hydrata_is_older_than_soil_moisture(_server):
+    _mock_project()
+    doc = {k: v for k, v in CRITERIA_DOC.items() if not k.startswith("antecedent_moisture")}
+    respx.get(CRITERIA).mock(return_value=httpx.Response(200, json=doc))
+    data = _tool_json(await _call_as_caller(_server, "get_design_criteria", {"project_id": 42}))
+    assert data["soil_moisture"] == {"value": "II", "name": "Average (AMC II)"}
 
 
 @respx.mock

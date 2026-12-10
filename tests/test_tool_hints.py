@@ -31,6 +31,13 @@ READ_ONLY = {
     "get_terrain_extension",  # reads the job; starts nothing (TASK-4898)
     "get_delineation",
     "get_design_criteria",  # reads the Design criteria; only a person changes them
+    "get_hydrograph_settings",  # reads the settings; only a person accepts (TASK-4849)
+    "list_hydrograph_runs",
+    "get_hydrograph_run",
+    "preview_hydrograph_run",  # a POST that only counts events; nothing stored, no cost
+    "get_idf_table",  # the rainfall tables; only a person chooses one (TASK-4031)
+    "list_temporal_patterns",
+    "preview_design_storm",  # a POST in preview mode: computes, stores nothing
     "get_flow_estimates",  # reads the flow estimates; never chooses a formula or a coefficient (TASK-4716)
     "get_sub_catchments",
     "get_stream_corridor",  # reads the kept drainage analysis; starts nothing (TASK-4489)
@@ -72,6 +79,8 @@ WRITES = {
     "finalize_terrain_upload": False,
     "presign_terrain_upload": False,
     "set_comparison_tolerance": False,
+    "propose_hydrograph_value": False,  # a proposal a person accepts in Hydrata; nothing is applied (TASK-4849)
+    "derive_design_storm": False,  # stores ONE new rainfall series, attached to nothing (TASK-4031)
     "merge_terrains": False,  # a new merged terrain; the inputs are kept
     "propose_external_catchment": False,  # a proposal a person accepts; changes nothing by itself (TASK-4908)
     "extend_terrain_to_catchment": False,  # estimate first; start=true fetches a larger terrain, the old one is kept (TASK-4898)
@@ -88,7 +97,8 @@ WRITES = {
     "delete_time_series": True,
 }
 
-SPENDS_COMPUTE = {"build_scenario", "start_simulation", "retry_run"}
+# request_hydrograph_run starts a Batch job (no cost to the project, H6) and is credited in Project History (TASK-4849)
+SPENDS_COMPUTE = {"build_scenario", "start_simulation", "retry_run", "request_hydrograph_run"}
 
 
 @pytest.fixture
@@ -110,10 +120,10 @@ def test_tool_hints_the_three_groups_are_disjoint():
 
 async def test_tool_hints_the_table_names_every_one_of_the_51_tools(_server):
     tools = await _tools(_server)
-    assert len(tools) == 65
+    assert len(tools) == 75
     grouped = READ_ONLY | set(WRITES) | SPENDS_COMPUTE
     assert grouped == set(tools), {"unlisted": sorted(set(tools) - grouped), "stale": sorted(grouped - set(tools))}
-    assert len(READ_ONLY) + len(WRITES) + len(SPENDS_COMPUTE) == 65
+    assert len(READ_ONLY) + len(WRITES) + len(SPENDS_COMPUTE) == 75
 
 
 async def test_tool_hints_read_only_tools_say_read_only_and_not_destructive(_server):
