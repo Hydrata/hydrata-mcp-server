@@ -106,9 +106,8 @@ async def get_design_criteria(
     """Read the project's Design criteria: the engineer's design basis for working out flows (the minor and major
     storms as AEP %, the time of concentration formula or 'not set', the runoff coefficients C, the rainfall (IDF)
     table, the Minimum time of concentration `min_tc_min`: a shorter time is rounded up to it, usually 5 or 10 min,
-    sensitivity, notes, the levels datum, and `soil_moisture`: the soil wetness before the storm, Dry (AMC I), Average
-    (AMC II, the curve numbers as given) or Wet (AMC III); HEC-HMS hydrograph runs convert every sub-catchment curve
-    number to it) and its warnings. Read them before
+    sensitivity, notes, the levels datum, `soil_moisture`: AMC I dry, II average or III wet, which hydrograph runs
+    apply to every curve number) and its warnings. Read them before
     explaining or working out flows. Reads only: only a person changes the criteria, in the browser; relay the link.
     Each warning carries its subject_type ('design_criteria'), subject_id (the project) and fingerprint: dismiss one you
     have checked with dismiss_warning, under the person's grant.

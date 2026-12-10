@@ -139,15 +139,13 @@ def _rain(aep_pcts, durations_min, arf):
 @_tool("get_hydrograph_settings")
 async def get_hydrograph_settings(
     project_id: Annotated[int, "The project ID"],
-    sub_catchments_id: Annotated[int, "The set of sub-catchments: its `sub_catchments_id`"],
-    version: Annotated[int | None, "Read this version number (default: the draft, else the latest confirmed)"] = None,
+    sub_catchments_id: Annotated[int, "The set's `sub_catchments_id`"],
+    version: Annotated[int | None, "Version number (default: the draft, else the latest confirmed)"] = None,
 ) -> str:
-    """Read the hydrograph settings of a set of sub-catchments: every value with its unit, its source (typed, or the
-    default and where the default comes from), whether a person accepted it (values start Not accepted) and any open
-    proposal. Methods (transform, loss method, flood wave speed), Snyder's Ct and Cp, each reach (Lag by default: length,
-    speed and the derived read-only lag; Muskingum-Cunge: slope, n, width, side slope, index flow) and each diversion.
-    `unaccepted` lists the keys a person has not accepted; a run made from them is a Draft. To change a value, use
-    propose_hydrograph_value; only a person accepts, in Hydrata. Read-only.
+    """Read a set of sub-catchments' hydrograph settings: each value with its unit, its source (typed, or a default and
+    where it comes from), whether a person accepted it, and any open proposal; the methods, Snyder's Ct and Cp, each reach
+    and each diversion. `unaccepted` lists the keys not accepted: a run made from them is a Draft. To change a value, use
+    propose_hydrograph_value; only a person accepts. Read-only.
     """
     doc = await client.get(
         _path(project_id, sub_catchments_id, "hydrograph-settings/"),
@@ -188,32 +186,25 @@ async def get_hydrograph_settings(
 
 @_tool("propose_hydrograph_value")
 async def propose_hydrograph_value(
-    project_id: Annotated[int, "The project ID (Contributor rights or above, on an agent key)"],
-    sub_catchments_id: Annotated[int, "The set of sub-catchments: its `sub_catchments_id`"],
+    project_id: Annotated[int, "The project ID (Contributor rights or above)"],
+    sub_catchments_id: Annotated[int, "The set's `sub_catchments_id`"],
     key: Annotated[
         str,
-        "What to change, as get_hydrograph_settings names it: `transform`, `loss_method`, `reach_speed_m_s`, `snyder`, "
-        "`reach:R<node>` (a reach) or `diversion:D<node>` (a diversion)",
+        "As get_hydrograph_settings names it: `transform`, `loss_method`, `reach_speed_m_s`, `snyder`, `reach:R<node>` "
+        "or `diversion:D<node>`",
     ],
     value: Annotated[
         str | float | dict[str, str | float | list[list[float]] | None],
-        "The value: a method name for `transform` and `loss_method`, a number for `reach_speed_m_s` (m/s), and an object of "
-        'the fields to set for the others, for example {"speed": 2.0} or {"method": "muskingum_cunge", "width": 8}. '
-        'A diversion table rule is a list of [inflow, diverted] pairs in m3/s, for example {"kind": "table", "table": '
-        "[[0, 0], [10, 5]]}. A reach's lag_min is worked out from its length and speed: propose those.",
+        "A method name for `transform` or `loss_method`; m/s for `reach_speed_m_s`; else an object of the fields to set, "
+        'e.g. {"speed": 2.0}. A diversion table is [inflow, diverted] pairs in m3/s: {"kind": "table", "table": '
+        "[[0, 0], [10, 5]]}. A reach's lag_min comes from its length and speed: propose those.",
     ],
-    basis: Annotated[
-        str, "REQUIRED: why, in 1 to 300 characters: the measurement, the source or the reasoning a person can check"
-    ],
-    version: Annotated[
-        int | None, "The version to propose against (default: the draft, else the latest confirmed)"
-    ] = None,
+    basis: Annotated[str, "REQUIRED, 1 to 300 characters: the measurement, source or reasoning a person can check"],
+    version: Annotated[int | None, "Default: the draft, else the latest confirmed"] = None,
 ) -> str:
-    """Propose a value for the hydrograph settings of a set of sub-catchments, with its basis. A proposal changes nothing:
-    a person must accept it in Hydrata (the Hydrographs step), and you cannot accept, revert, reject or edit a value; no
-    tool does. A newer proposal for the same key replaces your open one. Tell the person it is waiting and what it would
-    change (the reply gives the value before and the proposed one). Give a real basis: the person reads it when they
-    decide.
+    """Propose one hydrograph setting with its basis. It changes nothing: a person must accept it in Hydrata;
+    you cannot accept, revert, reject or edit a value, and no tool does. A newer proposal for the same key replaces your open one.
+    Tell the person it is waiting and what it would change (the reply gives before and after).
     """
     reason = basis.strip() if isinstance(basis, str) else ""
     if not reason or len(reason) > 300:
@@ -287,14 +278,11 @@ def _row(run: dict) -> dict:
 @_tool("list_hydrograph_runs")
 async def list_hydrograph_runs(
     project_id: Annotated[int, "The project ID"],
-    sub_catchments_id: Annotated[
-        int | None, "Only the runs of this set of sub-catchments (default: every set of the project)"
-    ] = None,
+    sub_catchments_id: Annotated[int | None, "Only this set's runs (default: every set)"] = None,
 ) -> str:
-    """List the hydrograph runs of a project (newest first): what each was (AEP, durations, patterns, events), who asked
-    (a person, or an agent on whose key), its status, its engine line, whether it is a Draft (made from values not
-    accepted), the Mean or Median shown and whether it is out of date (the settings changed since). Times are UTC with
-    their offset. Read one with get_hydrograph_run. Read-only.
+    """List a project's hydrograph runs, newest first: AEP, durations, patterns, events, who asked (a person, or an agent
+    on whose key), status, engine line, whether it is a Draft or out of date, and the Mean or Median shown. Times are UTC.
+    Read-only.
     """
     doc = await client.get(
         _runs(project_id), params={"network": sub_catchments_id} if sub_catchments_id is not None else None
@@ -452,13 +440,10 @@ async def get_hydrograph_run(
     project_id: Annotated[int, "The project ID"],
     run_id: Annotated[int, "The run's `id` (list_hydrograph_runs)"],
 ) -> str:
-    """Read one hydrograph run: its status, who asked, the engine line, whether it is a Draft and the values not
-    accepted (each with its value and method), and the results. A one-event run gives each location's peak (m3/s) and its
-    time. An ensemble gives, per duration and location, the number of patterns, the Min, Max and the statistic (Mean or
-    Median), the design pattern behind it, and per location the critical duration (the one with the highest statistic),
-    the edge-critical locations, and the durations left out for want of ten patterns. The Outlet is said first. The
-    series stay in Hydrata's exports. Quote numbers with their location, duration and statistic. The Mean or Median is
-    the engineer's choice: a person switches it in Hydrata; you cannot. Read-only.
+    """Read one hydrograph run: status, who asked, the engine line, whether it is a Draft (and the values not accepted),
+    and the results: one event gives each location's peak (m3/s) and time; an ensemble gives, per duration and location,
+    the Min, Max and Mean or Median of the patterns, and each location's critical duration. Quote numbers with their
+    location, duration and statistic. Only a person switches Mean or Median, in Hydrata. Read-only.
     """
     doc = await client.get(_runs(project_id, f"{run_id}/"))
     return json.dumps(_run_view(doc if isinstance(doc, dict) else {}), indent=2)
@@ -508,23 +493,19 @@ def _say_preview(view: dict) -> str:
 @_tool("preview_hydrograph_run")
 async def preview_hydrograph_run(
     project_id: Annotated[int, "The project ID"],
-    aep_pcts: Annotated[list[float], "The AEPs as percentages, for example [1] for the 1% AEP, or [10, 1]"],
-    durations_min: Annotated[list[int], "The durations in whole minutes, for example [60, 120]"],
+    aep_pcts: Annotated[list[float], "AEPs in percent, e.g. [10, 1]"],
+    durations_min: Annotated[list[int], "Durations in whole minutes, e.g. [60, 120]"],
     arf: Annotated[
         dict[str, float] | None,
-        "Opt-in areal reduction factors {duration_min: factor, above 0 and at most 1}. Leave out for none; pass only with "
+        "Opt-in areal reduction factors {duration_min: factor, above 0 and at most 1}; leave out for none. Pass only with "
         "the person's say-so and state the factors",
     ] = None,
 ) -> str:
-    """Preview a design-rainfall hydrograph run: how many events it would run (AEPs x durations x patterns) and the
-    events, at no cost: nothing is stored and nothing starts. Say the count and the formula to the person before
-    request_hydrograph_run. Read-only.
-    The rain is the project's design rainfall: its rainfall (IDF) table, which only a person chooses in Design
-    criteria, spread by the ten ARR temporal patterns of the project's ARR Data Hub record in Australia (an ensemble:
-    the Mean or Median of the patterns, ARR 2019), or by one pattern elsewhere. ARF (areal reduction) is opt-in: none
-    unless you pass `arf` with the person's say-so. Losses are initial and constant loss (IL/CL) in Australia, curve
-    number elsewhere. There is no pre-burst and no baseflow.
-    No flood scenarios use these hydrographs yet, so the reply gives no count of 2D runs.
+    """Preview a hydrograph run: how many events it would run (AEPs x durations x patterns), at no cost; nothing is
+    stored or started. Say the count to the person before request_hydrograph_run. Read-only.
+    The rain is the project's design rainfall: the IDF table a person chose, spread in Australia by the ten ARR 2019
+    patterns (an ensemble), elsewhere by one pattern. ARF is opt-in (`arf`). Losses: IL/CL in Australia, curve number
+    elsewhere; no pre-burst, no baseflow. No flood scenarios use these hydrographs yet.
     """
 
     body, status = await _send(_runs(project_id, "preview/"), {"rain": _rain(aep_pcts, durations_min, arf)})
@@ -538,29 +519,19 @@ async def preview_hydrograph_run(
 @_tool("request_hydrograph_run")
 async def request_hydrograph_run(
     project_id: Annotated[int, "The project ID (Contributor rights or above)"],
-    sub_catchments_id: Annotated[int, "The set of sub-catchments to run: its `sub_catchments_id`"],
-    aep_pct: Annotated[
-        float, "The AEP as a percentage, for example 1 for the 1% AEP. One AEP per run: ask for each by itself"
-    ],
-    durations_min: Annotated[list[int], "The durations in whole minutes, for example [60, 120]"],
+    sub_catchments_id: Annotated[int, "The set's `sub_catchments_id`"],
+    aep_pct: Annotated[float, "AEP in percent, e.g. 1. One AEP per run: ask for each by itself"],
+    durations_min: Annotated[list[int], "Durations in whole minutes, e.g. [60, 120]"],
     arf: Annotated[
         dict[str, float] | None,
-        "Opt-in areal reduction factors {duration_min: factor}. Leave out for none; pass only with the person's say-so",
+        "Opt-in areal reduction factors {duration_min: factor}; leave out for none. Pass only with the person's say-so",
     ] = None,
-    version: Annotated[int | None, "The version to run (default: the draft, else the latest confirmed)"] = None,
+    version: Annotated[int | None, "Default: the draft, else the latest confirmed"] = None,
 ) -> str:
-    """Ask for a hydrograph run of a set of sub-catchments on the design rainfall. It starts a model job (a Batch job),
-    at no cost to the project. It previews first and returns the event count and formula, then asks. An agent may ask
-    for runs (no ceiling), so say the count to the person first. The run is credited in Project History to the owner of
-    the key (the agent's key name is shown beside it), and it is a Draft while it uses values a person has not accepted.
-    The same inputs as a live run return that run and ask nothing new. It starts on the Mean; a person switches it to the
-    Median in Hydrata. Poll with get_hydrograph_run.
-    The rain is the project's design rainfall: its rainfall (IDF) table, which only a person chooses in Design
-    criteria, spread by the ten ARR temporal patterns of the project's ARR Data Hub record in Australia (an ensemble:
-    the Mean or Median of the patterns, ARR 2019), or by one pattern elsewhere. ARF (areal reduction) is opt-in: none
-    unless you pass `arf` with the person's say-so. Losses are initial and constant loss (IL/CL) in Australia, curve
-    number elsewhere. There is no pre-burst and no baseflow.
-    No flood scenarios use these hydrographs yet, so the reply gives no count of 2D runs.
+    """Ask for a hydrograph run of a set of sub-catchments on the design rainfall (as preview_hydrograph_run describes).
+    It starts a model job at no cost to the project; say the event count to the person first. It is credited in Project
+    History to the key's owner, and is a Draft while it uses values not accepted. The same inputs as a live run return
+    that run. It starts on the Mean; only a person switches it to the Median. Poll with get_hydrograph_run.
     """
 
     rain = _rain([aep_pct], durations_min, arf)

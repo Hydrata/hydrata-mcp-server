@@ -1160,30 +1160,30 @@
       "readOnlyHint": false,
       "title": "Derive a design storm as a rainfall series"
     },
-    "description": "Derive a design storm and store it as a rainfall time series (a hyetograph in mm/hr, gross rain, a design event)\nwith its provenance: the table, the AEP, the duration, the pattern and the total depth are written into the series'\nsource and description, and the series carries your agent key like any series an agent writes, so a person reviews it\nbefore a build. Preview first (preview_design_storm) and say the table, the depth and the peak to the person. It\nstores ONE new series each time and attaches it to nothing: attaching a series to a scenario's rainfall is a person's\nact. Find it again with list_time_series. A duration or AEP outside the table is refused (Hydrata itself would clamp\nit to the table's edge). A design storm is one table depth spread by one pattern shape: it is not an ARR ensemble.\nARR 2019 covers Australia; its IFD is the Bureau of Meteorology 2016 IFD, which a person imports as a table (Hydrata\ndoes not fetch the IFD from the ARR Data Hub). Outside Australia a table is a person's import or derived from the GPEX\nglobal surface (3 h and longer).",
+    "description": "Store a design storm as ONE new rainfall series (mm/hr, gross rain) with its provenance, under your agent key, so a\nperson reviews it before a build. Preview first and say the table, depth and peak to the person. It attaches to\nnothing: attaching a series to a scenario's rainfall is a person's act. A duration or AEP outside the table is\nrefused. Not an ARR ensemble. ARR 2019 covers Australia (2016 IFD; Hydrata does not fetch the IFD).",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "aep_pct": {
-          "description": "The AEP as a percentage, for example 1 for the 1% AEP",
+          "description": "AEP in percent, e.g. 1",
           "type": "number"
         },
         "duration_min": {
-          "description": "The duration in whole minutes",
+          "description": "Duration in whole minutes",
           "type": "integer"
         },
         "idf_table_id": {
-          "description": "The rainfall (IDF) table's id (get_idf_table); use the one the person chose",
+          "description": "The IDF table's id (get_idf_table): the one the person chose",
           "type": "integer"
         },
         "name": {
           "default": "",
-          "description": "The series name; leave out for the generated one (the table, the return period, the duration)",
+          "description": "Series name; leave out for a generated one",
           "type": "string"
         },
         "pattern": {
           "default": "alternating_block",
-          "description": "The pattern key (list_temporal_patterns); default alternating_block, exact to the table",
+          "description": "Pattern key (list_temporal_patterns); alternating_block is exact to the table",
           "enum": [
             "alternating_block",
             "SCS_TYPE_I",
@@ -1200,7 +1200,7 @@
         },
         "peak_position": {
           "default": 0.5,
-          "description": "alternating_block only: where the peak falls, 0 to 1 of the duration",
+          "description": "alternating_block only: where the peak falls, 0 to 1",
           "type": "number"
         },
         "project_id": {
@@ -1208,7 +1208,7 @@
           "type": "integer"
         },
         "timestep_min": {
-          "description": "The output timestep in whole minutes; the duration must be a multiple of it",
+          "description": "Timestep in whole minutes; the duration must be a multiple of it",
           "type": "integer"
         }
       },
@@ -1623,7 +1623,7 @@
       "readOnlyHint": true,
       "title": "Get the project's design criteria"
     },
-    "description": "Read the project's Design criteria: the engineer's design basis for working out flows (the minor and major\nstorms as AEP %, the time of concentration formula or 'not set', the runoff coefficients C, the rainfall (IDF)\ntable, the Minimum time of concentration `min_tc_min`: a shorter time is rounded up to it, usually 5 or 10 min,\nsensitivity, notes, the levels datum, and `soil_moisture`: the soil wetness before the storm, Dry (AMC I), Average\n(AMC II, the curve numbers as given) or Wet (AMC III); HEC-HMS hydrograph runs convert every sub-catchment curve\nnumber to it) and its warnings. Read them before\nexplaining or working out flows. Reads only: only a person changes the criteria, in the browser; relay the link.\nEach warning carries its subject_type ('design_criteria'), subject_id (the project) and fingerprint: dismiss one you\nhave checked with dismiss_warning, under the person's grant.",
+    "description": "Read the project's Design criteria: the engineer's design basis for working out flows (the minor and major\nstorms as AEP %, the time of concentration formula or 'not set', the runoff coefficients C, the rainfall (IDF)\ntable, the Minimum time of concentration `min_tc_min`: a shorter time is rounded up to it, usually 5 or 10 min,\nsensitivity, notes, the levels datum, `soil_moisture`: AMC I dry, II average or III wet, which hydrograph runs\napply to every curve number) and its warnings. Read them before\nexplaining or working out flows. Reads only: only a person changes the criteria, in the browser; relay the link.\nEach warning carries its subject_type ('design_criteria'), subject_id (the project) and fingerprint: dismiss one you\nhave checked with dismiss_warning, under the person's grant.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -1736,7 +1736,7 @@
       "readOnlyHint": true,
       "title": "Read one hydrograph run"
     },
-    "description": "Read one hydrograph run: its status, who asked, the engine line, whether it is a Draft and the values not\naccepted (each with its value and method), and the results. A one-event run gives each location's peak (m3/s) and its\ntime. An ensemble gives, per duration and location, the number of patterns, the Min, Max and the statistic (Mean or\nMedian), the design pattern behind it, and per location the critical duration (the one with the highest statistic),\nthe edge-critical locations, and the durations left out for want of ten patterns. The Outlet is said first. The\nseries stay in Hydrata's exports. Quote numbers with their location, duration and statistic. The Mean or Median is\nthe engineer's choice: a person switches it in Hydrata; you cannot. Read-only.",
+    "description": "Read one hydrograph run: status, who asked, the engine line, whether it is a Draft (and the values not accepted),\nand the results: one event gives each location's peak (m3/s) and time; an ensemble gives, per duration and location,\nthe Min, Max and Mean or Median of the patterns, and each location's critical duration. Quote numbers with their\nlocation, duration and statistic. Only a person switches Mean or Median, in Hydrata. Read-only.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -1766,7 +1766,7 @@
       "readOnlyHint": true,
       "title": "Read the hydrograph settings of sub-catchments"
     },
-    "description": "Read the hydrograph settings of a set of sub-catchments: every value with its unit, its source (typed, or the\ndefault and where the default comes from), whether a person accepted it (values start Not accepted) and any open\nproposal. Methods (transform, loss method, flood wave speed), Snyder's Ct and Cp, each reach (Lag by default: length,\nspeed and the derived read-only lag; Muskingum-Cunge: slope, n, width, side slope, index flow) and each diversion.\n`unaccepted` lists the keys a person has not accepted; a run made from them is a Draft. To change a value, use\npropose_hydrograph_value; only a person accepts, in Hydrata. Read-only.",
+    "description": "Read a set of sub-catchments' hydrograph settings: each value with its unit, its source (typed, or a default and\nwhere it comes from), whether a person accepted it, and any open proposal; the methods, Snyder's Ct and Cp, each reach\nand each diversion. `unaccepted` lists the keys not accepted: a run made from them is a Draft. To change a value, use\npropose_hydrograph_value; only a person accepts. Read-only.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -1775,7 +1775,7 @@
           "type": "integer"
         },
         "sub_catchments_id": {
-          "description": "The set of sub-catchments: its `sub_catchments_id`",
+          "description": "The set's `sub_catchments_id`",
           "type": "integer"
         },
         "version": {
@@ -1788,7 +1788,7 @@
             }
           ],
           "default": null,
-          "description": "Read this version number (default: the draft, else the latest confirmed)"
+          "description": "Version number (default: the draft, else the latest confirmed)"
         }
       },
       "required": [
@@ -1808,7 +1808,7 @@
       "readOnlyHint": true,
       "title": "Read the project's rainfall (IDF) tables"
     },
-    "description": "Read the project's rainfall (IDF) tables, or one: the depth (mm) for each AEP and duration, the intensity (mm/hr), the\ntable's grade (Engineer, National or Global), its source key and where it comes from, its provenance (the source label, attribution and the source a person\nstated), whether it is a scaled variant of another (climate change), whether an agent wrote it, and which table the\nperson chose in Design criteria. Depths are the table's own cells (intensity x duration / 60), as AEP % (the return\nperiods in years are given too). Read-only.\nARR 2019 covers Australia: its IFD is the Bureau of Meteorology 2016 IFD, which a person imports as a table (Hydrata\ndoes not fetch the IFD from the ARR Data Hub); its ten temporal patterns per duration, losses and ARF come from the ARR\nData Hub record and a hydrograph run uses them. Outside Australia a table is a person's import (NOAA Atlas 14 or their\nown CSV) or derived from the GPEX global surface (3 h and longer). No tool adds or derives a table: a person imports one\nin Hydrata, because Hydrata would grade an agent-written table as an Engineer's table (the highest grade) and let it\ntake the place of a national one without a stated source. Only a person chooses the table a project designs on.",
+    "description": "Read the project's rainfall (IDF) tables, or one: depth (mm) and intensity (mm/hr) by AEP % and duration, the\ngrade, source and provenance, whether it is a climate-change variant or written by an agent, and which table the\nperson chose in Design criteria. Read-only. ARR 2019 covers Australia: a person imports its 2016 IFD (Bureau of\nMeteorology) as a table; Hydrata does not fetch the IFD. Elsewhere a table is a person's import or derived from GPEX\n(3 h and longer). No tool adds or chooses a table: only a person does, in Hydrata.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -1826,7 +1826,7 @@
             }
           ],
           "default": null,
-          "description": "One table's id; leave out to list every rainfall (IDF) table of the project"
+          "description": "One table's id; leave out for every table"
         }
       },
       "required": [
@@ -2342,7 +2342,7 @@
       "readOnlyHint": true,
       "title": "List a project's hydrograph runs"
     },
-    "description": "List the hydrograph runs of a project (newest first): what each was (AEP, durations, patterns, events), who asked\n(a person, or an agent on whose key), its status, its engine line, whether it is a Draft (made from values not\naccepted), the Mean or Median shown and whether it is out of date (the settings changed since). Times are UTC with\ntheir offset. Read one with get_hydrograph_run. Read-only.",
+    "description": "List a project's hydrograph runs, newest first: AEP, durations, patterns, events, who asked (a person, or an agent\non whose key), status, engine line, whether it is a Draft or out of date, and the Mean or Median shown. Times are UTC.\nRead-only.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -2360,7 +2360,7 @@
             }
           ],
           "default": null,
-          "description": "Only the runs of this set of sub-catchments (default: every set of the project)"
+          "description": "Only this set's runs (default: every set)"
         }
       },
       "required": [
@@ -2553,7 +2553,7 @@
       "readOnlyHint": true,
       "title": "List the project's temporal patterns"
     },
-    "description": "List the project's temporal pattern items (a pattern is the timing half of a design storm: how a depth spreads over\ntime) and the built-in pattern keys preview_design_storm and derive_design_storm take. A pattern is a shape: it fits any\nduration, so there is no list per duration here. Each item: its name, its type (preset, alternating_block or custom),\nthe key it uses, its source and how many points its curve has. ARR's ten temporal patterns per duration are NOT listed:\nthey sit in the project's ARR Data Hub record, which no endpoint reads; a hydrograph run uses them\n(preview_hydrograph_run). Read-only.",
+    "description": "List the project's temporal pattern items (how a design storm's depth spreads over time; a shape that fits any\nduration) and the built-in keys preview_design_storm and derive_design_storm take.\nARR's ten temporal patterns per duration are NOT listed: only a hydrograph run uses them. Read-only.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -2761,25 +2761,25 @@
       "readOnlyHint": true,
       "title": "Preview a design storm"
     },
-    "description": "Preview a design storm: the table's depth for the AEP and duration spread over time by a pattern, as a rainfall\nhyetograph (mm/hr). Nothing is stored. Say the table (its name and source), the AEP, the duration, the total depth and\nthe peak intensity. Use derive_design_storm to store it. A duration or AEP outside the table is refused here (Hydrata\nitself would clamp it to the table's edge). A design storm is gross rain (before losses) with one pattern shape: it is\nnot an ARR ensemble (a hydrograph run uses ARR's ten patterns). Read-only.\nARR 2019 covers Australia; its IFD is the Bureau of Meteorology 2016 IFD, which a person imports as a table (Hydrata\ndoes not fetch the IFD from the ARR Data Hub). Outside Australia a table is a person's import or derived from the GPEX\nglobal surface (3 h and longer).",
+    "description": "Preview a design storm: the table's depth for the AEP and duration, spread by one pattern into a hyetograph\n(mm/hr). Nothing is stored. Say the table (name and source), AEP, duration, total depth and peak. A duration or AEP\noutside the table is refused. It is gross rain (before losses), not an ARR ensemble. Read-only.\nARR 2019 covers Australia (2016 IFD; Hydrata does not fetch the IFD).",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "aep_pct": {
-          "description": "The AEP as a percentage, for example 1 for the 1% AEP",
+          "description": "AEP in percent, e.g. 1",
           "type": "number"
         },
         "duration_min": {
-          "description": "The duration in whole minutes",
+          "description": "Duration in whole minutes",
           "type": "integer"
         },
         "idf_table_id": {
-          "description": "The rainfall (IDF) table's id (get_idf_table); use the one the person chose",
+          "description": "The IDF table's id (get_idf_table): the one the person chose",
           "type": "integer"
         },
         "pattern": {
           "default": "alternating_block",
-          "description": "The pattern key (list_temporal_patterns); default alternating_block, exact to the table",
+          "description": "Pattern key (list_temporal_patterns); alternating_block is exact to the table",
           "enum": [
             "alternating_block",
             "SCS_TYPE_I",
@@ -2796,7 +2796,7 @@
         },
         "peak_position": {
           "default": 0.5,
-          "description": "alternating_block only: where the peak falls, 0 to 1 of the duration",
+          "description": "alternating_block only: where the peak falls, 0 to 1",
           "type": "number"
         },
         "project_id": {
@@ -2804,7 +2804,7 @@
           "type": "integer"
         },
         "timestep_min": {
-          "description": "The output timestep in whole minutes; the duration must be a multiple of it",
+          "description": "Timestep in whole minutes; the duration must be a multiple of it",
           "type": "integer"
         }
       },
@@ -2828,12 +2828,12 @@
       "readOnlyHint": true,
       "title": "Preview a hydrograph run's event count"
     },
-    "description": "Preview a design-rainfall hydrograph run: how many events it would run (AEPs x durations x patterns) and the\nevents, at no cost: nothing is stored and nothing starts. Say the count and the formula to the person before\nrequest_hydrograph_run. Read-only.\nThe rain is the project's design rainfall: its rainfall (IDF) table, which only a person chooses in Design\ncriteria, spread by the ten ARR temporal patterns of the project's ARR Data Hub record in Australia (an ensemble:\nthe Mean or Median of the patterns, ARR 2019), or by one pattern elsewhere. ARF (areal reduction) is opt-in: none\nunless you pass `arf` with the person's say-so. Losses are initial and constant loss (IL/CL) in Australia, curve\nnumber elsewhere. There is no pre-burst and no baseflow.\nNo flood scenarios use these hydrographs yet, so the reply gives no count of 2D runs.",
+    "description": "Preview a hydrograph run: how many events it would run (AEPs x durations x patterns), at no cost; nothing is\nstored or started. Say the count to the person before request_hydrograph_run. Read-only.\nThe rain is the project's design rainfall: the IDF table a person chose, spread in Australia by the ten ARR 2019\npatterns (an ensemble), elsewhere by one pattern. ARF is opt-in (`arf`). Losses: IL/CL in Australia, curve number\nelsewhere; no pre-burst, no baseflow. No flood scenarios use these hydrographs yet.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "aep_pcts": {
-          "description": "The AEPs as percentages, for example [1] for the 1% AEP, or [10, 1]",
+          "description": "AEPs in percent, e.g. [10, 1]",
           "items": {
             "type": "number"
           },
@@ -2852,10 +2852,10 @@
             }
           ],
           "default": null,
-          "description": "Opt-in areal reduction factors {duration_min: factor, above 0 and at most 1}. Leave out for none; pass only with the person's say-so and state the factors"
+          "description": "Opt-in areal reduction factors {duration_min: factor, above 0 and at most 1}; leave out for none. Pass only with the person's say-so and state the factors"
         },
         "durations_min": {
-          "description": "The durations in whole minutes, for example [60, 120]",
+          "description": "Durations in whole minutes, e.g. [60, 120]",
           "items": {
             "type": "integer"
           },
@@ -3108,24 +3108,24 @@
       "readOnlyHint": false,
       "title": "Propose a hydrograph value (a person accepts it)"
     },
-    "description": "Propose a value for the hydrograph settings of a set of sub-catchments, with its basis. A proposal changes nothing:\na person must accept it in Hydrata (the Hydrographs step), and you cannot accept, revert, reject or edit a value; no\ntool does. A newer proposal for the same key replaces your open one. Tell the person it is waiting and what it would\nchange (the reply gives the value before and the proposed one). Give a real basis: the person reads it when they\ndecide.",
+    "description": "Propose one hydrograph setting with its basis. It changes nothing: a person must accept it in Hydrata;\nyou cannot accept, revert, reject or edit a value, and no tool does. A newer proposal for the same key replaces your open one.\nTell the person it is waiting and what it would change (the reply gives before and after).",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "basis": {
-          "description": "REQUIRED: why, in 1 to 300 characters: the measurement, the source or the reasoning a person can check",
+          "description": "REQUIRED, 1 to 300 characters: the measurement, source or reasoning a person can check",
           "type": "string"
         },
         "key": {
-          "description": "What to change, as get_hydrograph_settings names it: `transform`, `loss_method`, `reach_speed_m_s`, `snyder`, `reach:R<node>` (a reach) or `diversion:D<node>` (a diversion)",
+          "description": "As get_hydrograph_settings names it: `transform`, `loss_method`, `reach_speed_m_s`, `snyder`, `reach:R<node>` or `diversion:D<node>`",
           "type": "string"
         },
         "project_id": {
-          "description": "The project ID (Contributor rights or above, on an agent key)",
+          "description": "The project ID (Contributor rights or above)",
           "type": "integer"
         },
         "sub_catchments_id": {
-          "description": "The set of sub-catchments: its `sub_catchments_id`",
+          "description": "The set's `sub_catchments_id`",
           "type": "integer"
         },
         "value": {
@@ -3162,7 +3162,7 @@
               "type": "object"
             }
           ],
-          "description": "The value: a method name for `transform` and `loss_method`, a number for `reach_speed_m_s` (m/s), and an object of the fields to set for the others, for example {\"speed\": 2.0} or {\"method\": \"muskingum_cunge\", \"width\": 8}. A diversion table rule is a list of [inflow, diverted] pairs in m3/s, for example {\"kind\": \"table\", \"table\": [[0, 0], [10, 5]]}. A reach's lag_min is worked out from its length and speed: propose those."
+          "description": "A method name for `transform` or `loss_method`; m/s for `reach_speed_m_s`; else an object of the fields to set, e.g. {\"speed\": 2.0}. A diversion table is [inflow, diverted] pairs in m3/s: {\"kind\": \"table\", \"table\": [[0, 0], [10, 5]]}. A reach's lag_min comes from its length and speed: propose those."
         },
         "version": {
           "anyOf": [
@@ -3174,7 +3174,7 @@
             }
           ],
           "default": null,
-          "description": "The version to propose against (default: the draft, else the latest confirmed)"
+          "description": "Default: the draft, else the latest confirmed"
         }
       },
       "required": [
@@ -3305,12 +3305,12 @@
       "readOnlyHint": false,
       "title": "Ask for a hydrograph run (starts a model job; credited in Project History)"
     },
-    "description": "Ask for a hydrograph run of a set of sub-catchments on the design rainfall. It starts a model job (a Batch job),\nat no cost to the project. It previews first and returns the event count and formula, then asks. An agent may ask\nfor runs (no ceiling), so say the count to the person first. The run is credited in Project History to the owner of\nthe key (the agent's key name is shown beside it), and it is a Draft while it uses values a person has not accepted.\nThe same inputs as a live run return that run and ask nothing new. It starts on the Mean; a person switches it to the\nMedian in Hydrata. Poll with get_hydrograph_run.\nThe rain is the project's design rainfall: its rainfall (IDF) table, which only a person chooses in Design\ncriteria, spread by the ten ARR temporal patterns of the project's ARR Data Hub record in Australia (an ensemble:\nthe Mean or Median of the patterns, ARR 2019), or by one pattern elsewhere. ARF (areal reduction) is opt-in: none\nunless you pass `arf` with the person's say-so. Losses are initial and constant loss (IL/CL) in Australia, curve\nnumber elsewhere. There is no pre-burst and no baseflow.\nNo flood scenarios use these hydrographs yet, so the reply gives no count of 2D runs.",
+    "description": "Ask for a hydrograph run of a set of sub-catchments on the design rainfall (as preview_hydrograph_run describes).\nIt starts a model job at no cost to the project; say the event count to the person first. It is credited in Project\nHistory to the key's owner, and is a Draft while it uses values not accepted. The same inputs as a live run return\nthat run. It starts on the Mean; only a person switches it to the Median. Poll with get_hydrograph_run.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "aep_pct": {
-          "description": "The AEP as a percentage, for example 1 for the 1% AEP. One AEP per run: ask for each by itself",
+          "description": "AEP in percent, e.g. 1. One AEP per run: ask for each by itself",
           "type": "number"
         },
         "arf": {
@@ -3326,10 +3326,10 @@
             }
           ],
           "default": null,
-          "description": "Opt-in areal reduction factors {duration_min: factor}. Leave out for none; pass only with the person's say-so"
+          "description": "Opt-in areal reduction factors {duration_min: factor}; leave out for none. Pass only with the person's say-so"
         },
         "durations_min": {
-          "description": "The durations in whole minutes, for example [60, 120]",
+          "description": "Durations in whole minutes, e.g. [60, 120]",
           "items": {
             "type": "integer"
           },
@@ -3340,7 +3340,7 @@
           "type": "integer"
         },
         "sub_catchments_id": {
-          "description": "The set of sub-catchments to run: its `sub_catchments_id`",
+          "description": "The set's `sub_catchments_id`",
           "type": "integer"
         },
         "version": {
@@ -3353,7 +3353,7 @@
             }
           ],
           "default": null,
-          "description": "The version to run (default: the draft, else the latest confirmed)"
+          "description": "Default: the draft, else the latest confirmed"
         }
       },
       "required": [

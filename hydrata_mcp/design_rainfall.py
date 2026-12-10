@@ -153,21 +153,13 @@ async def _criteria(project_id) -> dict:
 @_tool("get_idf_table")
 async def get_idf_table(
     project_id: Annotated[int, "The project ID"],
-    table_id: Annotated[
-        int | None, "One table's id; leave out to list every rainfall (IDF) table of the project"
-    ] = None,
+    table_id: Annotated[int | None, "One table's id; leave out for every table"] = None,
 ) -> str:
-    """Read the project's rainfall (IDF) tables, or one: the depth (mm) for each AEP and duration, the intensity (mm/hr), the
-    table's grade (Engineer, National or Global), its source key and where it comes from, its provenance (the source label, attribution and the source a person
-    stated), whether it is a scaled variant of another (climate change), whether an agent wrote it, and which table the
-    person chose in Design criteria. Depths are the table's own cells (intensity x duration / 60), as AEP % (the return
-    periods in years are given too). Read-only.
-    ARR 2019 covers Australia: its IFD is the Bureau of Meteorology 2016 IFD, which a person imports as a table (Hydrata
-    does not fetch the IFD from the ARR Data Hub); its ten temporal patterns per duration, losses and ARF come from the ARR
-    Data Hub record and a hydrograph run uses them. Outside Australia a table is a person's import (NOAA Atlas 14 or their
-    own CSV) or derived from the GPEX global surface (3 h and longer). No tool adds or derives a table: a person imports one
-    in Hydrata, because Hydrata would grade an agent-written table as an Engineer's table (the highest grade) and let it
-    take the place of a national one without a stated source. Only a person chooses the table a project designs on.
+    """Read the project's rainfall (IDF) tables, or one: depth (mm) and intensity (mm/hr) by AEP % and duration, the
+    grade, source and provenance, whether it is a climate-change variant or written by an agent, and which table the
+    person chose in Design criteria. Read-only. ARR 2019 covers Australia: a person imports its 2016 IFD (Bureau of
+    Meteorology) as a table; Hydrata does not fetch the IFD. Elsewhere a table is a person's import or derived from GPEX
+    (3 h and longer). No tool adds or chooses a table: only a person does, in Hydrata.
     """
     criteria = await _criteria(project_id)
     chosen = criteria.get("rainfall_table")
@@ -214,12 +206,9 @@ async def get_idf_table(
 async def list_temporal_patterns(
     project_id: Annotated[int, "The project ID"],
 ) -> str:
-    """List the project's temporal pattern items (a pattern is the timing half of a design storm: how a depth spreads over
-    time) and the built-in pattern keys preview_design_storm and derive_design_storm take. A pattern is a shape: it fits any
-    duration, so there is no list per duration here. Each item: its name, its type (preset, alternating_block or custom),
-    the key it uses, its source and how many points its curve has. ARR's ten temporal patterns per duration are NOT listed:
-    they sit in the project's ARR Data Hub record, which no endpoint reads; a hydrograph run uses them
-    (preview_hydrograph_run). Read-only.
+    """List the project's temporal pattern items (how a design storm's depth spreads over time; a shape that fits any
+    duration) and the built-in keys preview_design_storm and derive_design_storm take.
+    ARR's ten temporal patterns per duration are NOT listed: only a hydrograph run uses them. Read-only.
     """
     items, params = [], {"page": 1, "page_size": 200}
     for _ in range(MAX_PAGES):
@@ -323,10 +312,10 @@ def _hyetograph(rows: list) -> dict:
 @_tool("preview_design_storm")
 async def preview_design_storm(
     project_id: Annotated[int, "The project ID"],
-    idf_table_id: Annotated[int, "The rainfall (IDF) table's id (get_idf_table); use the one the person chose"],
-    aep_pct: Annotated[float, "The AEP as a percentage, for example 1 for the 1% AEP"],
-    duration_min: Annotated[int, "The duration in whole minutes"],
-    timestep_min: Annotated[int, "The output timestep in whole minutes; the duration must be a multiple of it"],
+    idf_table_id: Annotated[int, "The IDF table's id (get_idf_table): the one the person chose"],
+    aep_pct: Annotated[float, "AEP in percent, e.g. 1"],
+    duration_min: Annotated[int, "Duration in whole minutes"],
+    timestep_min: Annotated[int, "Timestep in whole minutes; the duration must be a multiple of it"],
     pattern: Annotated[
         Literal[
             "alternating_block",
@@ -340,18 +329,14 @@ async def preview_design_storm(
             "HUFF_Q3",
             "HUFF_Q4",
         ],
-        "The pattern key (list_temporal_patterns); default alternating_block, exact to the table",
+        "Pattern key (list_temporal_patterns); alternating_block is exact to the table",
     ] = "alternating_block",
-    peak_position: Annotated[float, "alternating_block only: where the peak falls, 0 to 1 of the duration"] = 0.5,
+    peak_position: Annotated[float, "alternating_block only: where the peak falls, 0 to 1"] = 0.5,
 ) -> str:
-    """Preview a design storm: the table's depth for the AEP and duration spread over time by a pattern, as a rainfall
-    hyetograph (mm/hr). Nothing is stored. Say the table (its name and source), the AEP, the duration, the total depth and
-    the peak intensity. Use derive_design_storm to store it. A duration or AEP outside the table is refused here (Hydrata
-    itself would clamp it to the table's edge). A design storm is gross rain (before losses) with one pattern shape: it is
-    not an ARR ensemble (a hydrograph run uses ARR's ten patterns). Read-only.
-    ARR 2019 covers Australia; its IFD is the Bureau of Meteorology 2016 IFD, which a person imports as a table (Hydrata
-    does not fetch the IFD from the ARR Data Hub). Outside Australia a table is a person's import or derived from the GPEX
-    global surface (3 h and longer).
+    """Preview a design storm: the table's depth for the AEP and duration, spread by one pattern into a hyetograph
+    (mm/hr). Nothing is stored. Say the table (name and source), AEP, duration, total depth and peak. A duration or AEP
+    outside the table is refused. It is gross rain (before losses), not an ARR ensemble. Read-only.
+    ARR 2019 covers Australia (2016 IFD; Hydrata does not fetch the IFD).
     """
     table = await client.get(f"/projects/{project_id}/idf-tables/{idf_table_id}/")
     table = table if isinstance(table, dict) else {}
@@ -419,10 +404,10 @@ def _outside_result(gap: str, table: dict) -> dict:
 @_tool("derive_design_storm")
 async def derive_design_storm(
     project_id: Annotated[int, "The project ID (Contributor rights or above)"],
-    idf_table_id: Annotated[int, "The rainfall (IDF) table's id (get_idf_table); use the one the person chose"],
-    aep_pct: Annotated[float, "The AEP as a percentage, for example 1 for the 1% AEP"],
-    duration_min: Annotated[int, "The duration in whole minutes"],
-    timestep_min: Annotated[int, "The output timestep in whole minutes; the duration must be a multiple of it"],
+    idf_table_id: Annotated[int, "The IDF table's id (get_idf_table): the one the person chose"],
+    aep_pct: Annotated[float, "AEP in percent, e.g. 1"],
+    duration_min: Annotated[int, "Duration in whole minutes"],
+    timestep_min: Annotated[int, "Timestep in whole minutes; the duration must be a multiple of it"],
     pattern: Annotated[
         Literal[
             "alternating_block",
@@ -436,23 +421,15 @@ async def derive_design_storm(
             "HUFF_Q3",
             "HUFF_Q4",
         ],
-        "The pattern key (list_temporal_patterns); default alternating_block, exact to the table",
+        "Pattern key (list_temporal_patterns); alternating_block is exact to the table",
     ] = "alternating_block",
-    peak_position: Annotated[float, "alternating_block only: where the peak falls, 0 to 1 of the duration"] = 0.5,
-    name: Annotated[
-        str, "The series name; leave out for the generated one (the table, the return period, the duration)"
-    ] = "",
+    peak_position: Annotated[float, "alternating_block only: where the peak falls, 0 to 1"] = 0.5,
+    name: Annotated[str, "Series name; leave out for a generated one"] = "",
 ) -> str:
-    """Derive a design storm and store it as a rainfall time series (a hyetograph in mm/hr, gross rain, a design event)
-    with its provenance: the table, the AEP, the duration, the pattern and the total depth are written into the series'
-    source and description, and the series carries your agent key like any series an agent writes, so a person reviews it
-    before a build. Preview first (preview_design_storm) and say the table, the depth and the peak to the person. It
-    stores ONE new series each time and attaches it to nothing: attaching a series to a scenario's rainfall is a person's
-    act. Find it again with list_time_series. A duration or AEP outside the table is refused (Hydrata itself would clamp
-    it to the table's edge). A design storm is one table depth spread by one pattern shape: it is not an ARR ensemble.
-    ARR 2019 covers Australia; its IFD is the Bureau of Meteorology 2016 IFD, which a person imports as a table (Hydrata
-    does not fetch the IFD from the ARR Data Hub). Outside Australia a table is a person's import or derived from the GPEX
-    global surface (3 h and longer).
+    """Store a design storm as ONE new rainfall series (mm/hr, gross rain) with its provenance, under your agent key, so a
+    person reviews it before a build. Preview first and say the table, depth and peak to the person. It attaches to
+    nothing: attaching a series to a scenario's rainfall is a person's act. A duration or AEP outside the table is
+    refused. Not an ARR ensemble. ARR 2019 covers Australia (2016 IFD; Hydrata does not fetch the IFD).
     """
     table = await client.get(f"/projects/{project_id}/idf-tables/{idf_table_id}/")
     table = table if isinstance(table, dict) else {}

@@ -24,6 +24,12 @@ CAP history:
   (design flows: hydrograph, IDF, flow-estimate, inflow and design-criteria tools incl. TASK-5081 soil_moisture).
   Trimming 4814's descriptions back is a filed follow-up.
 - merge of main into 4814 (11-12-26): raised 184021 -> 184622 (+601): main's TASK-5076 (+153) and TASK-4872 (+448).
+- TASK-5089 (11-12-26): lowered 184622 -> 179226 (-5396): the ten 4814 tool descriptions and argument help (~9.6k ->
+  6.2k), the instructions' hydrograph and rainfall paragraph (680 -> 210 chars) and get_design_criteria's soil moisture
+  line. Kept above main's 165107 (+14119):
+  the ten new tools' names, titles, annotations and schemas (7595, incl. the pattern enums; nothing to cut short of
+  dropping a tool), their texts (6210: refusals, units, and who alone accepts, chooses, switches or attaches), the
+  soil_moisture field (+109) and the instructions sentence below (+210).
 """
 
 import json
@@ -32,7 +38,7 @@ import pytest
 
 from tests.helpers import reload_server
 
-CAP = 184622  # bytes: re-measured 11-12-26 on epic 4814 + main (5076, 4872) (see CAP history above)
+CAP = 179226  # bytes: re-measured 11-12-26 on epic 4814 + main (5076, 4872) after the TASK-5089 trim (see CAP history above)
 
 
 async def _connect_payload_bytes(server) -> int:
