@@ -15,9 +15,15 @@ CAP history:
   get_terrain_extension +1639, cancel_terrain_extension +1034), longer list_terrain_sources (+1960),
   create_terrain_from_source (+831), build_scenario (+642), list_open_items (+221), and instructions
   11130 -> 12284 chars (all after the four safety rules, which still sit at 263-1385).
+- TASK-5076 (10-12-26): raised 164506 -> 164659 (+153) on folding main into epic 5069. Added: one instructions sentence
+  (a line across a big river includes the whole upstream catchment by default; relay upstream_included). No tool
+  description grew.
+- TASK-4872 (10-12-26): raised 164659 -> 165107 (+448, on top of 5076): the instructions' unknown-datum sentence (+199) and
+  "pass `unknown` or `unresolved: <note>`" on the three levels_datum arguments.
 - TASK-4814 (09-12-26): raised 164506 -> 184021 (+19515) after folding main 5cc8c4fc (epic 4919, v0.6.0) into epic 4814
   (design flows: hydrograph, IDF, flow-estimate, inflow and design-criteria tools incl. TASK-5081 soil_moisture).
   Trimming 4814's descriptions back is a filed follow-up.
+- merge of main into 4814 (11-12-26): raised 184021 -> 184622 (+601): main's TASK-5076 (+153) and TASK-4872 (+448).
 """
 
 import json
@@ -26,7 +32,7 @@ import pytest
 
 from tests.helpers import reload_server
 
-CAP = 184021  # bytes: re-measured 09-12-26 on epic 4814 + epic 4919 + epic 4882 (see CAP history above)
+CAP = 184622  # bytes: re-measured 11-12-26 on epic 4814 + main (5076, 4872) (see CAP history above)
 
 
 async def _connect_payload_bytes(server) -> int:

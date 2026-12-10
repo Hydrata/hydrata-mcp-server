@@ -2255,3 +2255,75 @@ async def test_a_finished_hydrosheds_check_says_nothing_of_it(_server):
     respx.get(ONE).mock(return_value=httpx.Response(200, json=_doc()))
     data = await _read(_server, timeout_seconds=0)
     assert "did not finish" not in data["say_to_user"] and "HydroSHEDS check" not in data.get("next_step", "")
+
+
+# ---------------------------------------------------------------------------
+# TASK-5076: a line across a big river takes its whole upstream catchment by default
+# ---------------------------------------------------------------------------
+UPSTREAM = {
+    "external_catchment_id": 1,
+    "river": "HYRIV_ID 7",
+    "area_km2": 17930.8,
+    "status": "accepted",
+    "by": "engineer",
+    "reason": None,
+    "by_default": True,
+}
+
+
+@respx.mock
+async def test_get_delineation_reports_the_included_upstream_catchment_and_who_may_leave_it_out(_server):
+    _mock_project()
+    doc = _doc(upstream_included=[UPSTREAM], upstream_left_out=[], upstream_waiting=[])
+    doc.update(in_terrain_area_km2=2.0, total_area_km2=17932.8)
+    respx.get(ONE).mock(return_value=httpx.Response(200, json=doc))
+    data = await _read(_server, timeout_seconds=0)
+    assert data["upstream_included"][0]["area_km2"] == 17930.8 and data["total_area_km2"] == 17932.8
+    say = data["say_to_user"]
+    assert "Included upstream by default" in say and "HYRIV_ID 7" in say and "17,931 km2" in say
+    assert "17,933 km2" in say and "decided by" in say and "engineer" in say
+    assert "Only a person leaves it out, with a reason" in say and "leave-out" in say
+
+
+@respx.mock
+async def test_get_delineation_does_not_say_by_default_for_an_upstream_catchment_a_person_included_again(_server):
+    _mock_project()
+    doc = _doc(upstream_included=[{**UPSTREAM, "by_default": False}], upstream_left_out=[], upstream_waiting=[])
+    respx.get(ONE).mock(return_value=httpx.Response(200, json=doc))
+    say = (await _read(_server, timeout_seconds=0))["say_to_user"]
+    assert "by default" not in say and "Included upstream: " in say and "included by engineer" in say
+
+
+@respx.mock
+async def test_get_delineation_reports_a_left_out_upstream_catchment_with_the_person_and_reason(_server):
+    _mock_project()
+    gone = {**UPSTREAM, "status": "rejected", "reason": "only the sub-catchment matters"}
+    doc = _doc(upstream_included=[], upstream_left_out=[gone], upstream_waiting=[])
+    respx.get(ONE).mock(return_value=httpx.Response(200, json=doc))
+    say = (await _read(_server, timeout_seconds=0))["say_to_user"]
+    assert (
+        "Left out upstream" in say
+        and "only the sub-catchment matters" in say
+        and "Only a person includes it again" in say
+    )
+    assert "Included upstream by default" not in say
+
+
+@respx.mock
+async def test_get_delineation_with_no_upstream_catchment_says_nothing_of_one(_server):
+    _mock_project()
+    respx.get(ONE).mock(return_value=httpx.Response(200, json=_doc()))
+    data = await _read(_server, timeout_seconds=0)
+    assert (
+        data["upstream_included"] == []
+        and "Included upstream" not in data["say_to_user"]
+        and "Left out upstream" not in data["say_to_user"]
+    )
+
+
+async def test_instructions_say_the_upstream_catchment_is_included_by_default_and_only_a_person_leaves_it_out():
+    from hydrata_mcp import _common
+
+    text = _common.mcp.instructions or ""
+    assert "includes the whole upstream catchment by default" in text
+    assert "leave out or include again any part of a catchment yourself: only a person does, with a reason" in text

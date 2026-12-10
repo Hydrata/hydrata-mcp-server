@@ -238,7 +238,9 @@ mcp = FastMCP(
         "for a client that can). Ask the user which height datum their levels are in, and "
         "pass the answer as levels_datum on create_terrain_from_source (it is required): that is the "
         "datum of the person's levels, a project fact (for a project whose terrain already exists, record it with "
-        "set_levels_datum). vertical_datum_declared stays the terrain's own "
+        "set_levels_datum). If their sources disagree or they do not know, record `unknown` (do not pick one) and "
+        "quote geoid_separation from get_project or get_terrain (EGM2008 vs ellipsoid, signed); never estimate an "
+        "offset. vertical_datum_declared stays the terrain's own "
         "datum (an uploaded DEM's, on finalize_terrain_upload); never put the person's levels there. "
         "Only when the user says a terrain's heights are on the ellipsoid (raw GPS or satellite heights), shift "
         "them to EGM2008: convert_to_egm2008=true on finalize_terrain_upload, or convert_terrain_datum for a "
@@ -252,8 +254,10 @@ mcp = FastMCP(
         "the datum rule and what is carried over, and call it again with start=true only after they say yes; then follow it "
         "with get_terrain_extension and relay the datum outcome and what was carried or not carried. If it is refused, or "
         "over what an agent may start, do not work round it: ask the person to start it in the map, or call propose_external_catchment "
-        "(the HydroSHEDS catchment upstream; a person accepts it and applies a hydrograph where its water enters). Never "
-        "acknowledge or leave out the rest of a catchment yourself: only a person does, with a reason. If the terrain "
+        "(the HydroSHEDS catchment upstream; a person accepts it and applies a hydrograph where its water enters). "
+        "A line across a big river includes the whole upstream catchment by default; relay get_delineation's "
+        "upstream_included and total_area_km2. Never "
+        "acknowledge, leave out or include again any part of a catchment yourself: only a person does, with a reason. If the terrain "
         "stays partial, tell the person which ground is left out; never present a partial catchment as the whole. "
         "Never relay the datum Hydrata inferred as fact. When get_terrain or get_project reports a "
         "levels datum mismatch, relay it. "
@@ -553,3 +557,20 @@ def _tool(name: str):
         return fn
 
     return decorate
+
+
+# TASK-4872: an unresolved levels datum is said as unresolved, with the platform's geoid separation, never a guess.
+UNRESOLVED_NEXT_STEP = (
+    "Do not pick a datum or estimate an offset; when the person settles which datum their levels are on, record it "
+    "with set_levels_datum."
+)
+
+
+def unresolved_levels_words(levels: dict, separation: dict | None) -> str:
+    """One or two sentences for an unresolved levels datum, quoting Hydrata's geoid separation when it has one."""
+    note = levels.get("note")
+    words = "The datum of your levels is recorded as unresolved" + (f" ({_data(str(note))})." if note else ".")
+    sentence = (separation or {}).get("sentence")
+    if isinstance(sentence, str) and sentence:
+        words += f" {sentence} That is the size of the difference if your levels are ellipsoidal rather than EGM2008."
+    return words

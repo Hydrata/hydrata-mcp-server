@@ -796,7 +796,7 @@
           "description": "OPTIONAL. The box the user FIRST asked about, [min_lon, min_lat, max_lon, max_lat], inside `bbox`. Leave it out the first time. When you fetch a SUGGESTED (larger) box from a catchment finding, pass the suggested box as `bbox` and the box you were first asked about as `interest`: the check is then judged for that area, so rivers that enter the larger box but do not flow to it are not counted."
         },
         "levels_datum": {
-          "description": "REQUIRED. The datum the PERSON'S levels (study, survey, tailwater) are on: `AHD`, `NAVD88`, `Ordnance Datum Newlyn`, or an EPSG vertical code such as `EPSG:5711`. Ask the user; never guess. Recorded on the project, NOT as the terrain's own datum.",
+          "description": "REQUIRED. The datum the PERSON'S levels (study, survey, tailwater) are on: `AHD`, `NAVD88`, `Ordnance Datum Newlyn`, or an EPSG vertical code such as `EPSG:5711`. Ask the user; never guess. Recorded on the project, NOT as the terrain's own datum. Sources disagree or unknown: pass `unknown` or `unresolved: <note>`, never a pick.",
           "type": "string"
         },
         "poll_interval_seconds": {
@@ -1534,7 +1534,7 @@
         },
         "levels_datum": {
           "default": "",
-          "description": "The datum the PERSON'S levels (study, survey, tailwater) are on, e.g. `AHD`, `NAVD88`, `Ordnance Datum Newlyn` or an EPSG vertical code (`EPSG:5711`). A project fact, separate from the terrain's own datum. Pass it when the user told you; if they did not, ask them, do not guess.",
+          "description": "The datum the PERSON'S levels (study, survey, tailwater) are on, e.g. `AHD`, `NAVD88`, `Ordnance Datum Newlyn` or an EPSG vertical code (`EPSG:5711`). A project fact, separate from the terrain's own datum. Pass it when the user told you; if they did not, ask them, do not guess. Sources disagree or unknown: pass `unknown` or `unresolved: <note>`, never a pick.",
           "type": "string"
         },
         "process_id": {
@@ -3506,7 +3506,7 @@
       "additionalProperties": false,
       "properties": {
         "levels_datum": {
-          "description": "The datum the PERSON'S levels (study, survey, tailwater) are on, in their words: `AHD`, `NAVD88`, `Ordnance Datum Newlyn`, or an EPSG vertical code such as `EPSG:5711`. Ask the user; never guess.",
+          "description": "The datum the PERSON'S levels (study, survey, tailwater) are on, in their words: `AHD`, `NAVD88`, `Ordnance Datum Newlyn`, or an EPSG vertical code such as `EPSG:5711`. Ask the user; never guess. Sources disagree or unknown: pass `unknown` or `unresolved: <note>`, never a pick.",
           "type": "string"
         },
         "project_id": {
