@@ -3157,7 +3157,7 @@
       "readOnlyHint": false,
       "title": "Propose a hydrograph value (a person accepts it)"
     },
-    "description": "Propose one hydrograph setting with its basis. It changes nothing: a person must accept it in Hydrata;\nyou cannot accept, revert, reject or edit a value, and no tool does. A newer proposal for the same key replaces your open one.\nTell the person it is waiting and what it would change (the reply gives before and after).",
+    "description": "Propose one hydrograph setting with its basis. It changes nothing: a person must accept it in Hydrata;\nyou cannot accept, revert, reject or edit a value, and no tool does. A newer proposal for the same key replaces your open one.\nTell the person it is waiting and what it would change (the reply gives before and after). The land-cover source, Tc\nformula and losses are the engineer's choice: propose one only from `choices`, with a basis; never assume one.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -3166,7 +3166,7 @@
           "type": "string"
         },
         "key": {
-          "description": "As get_hydrograph_settings names it: `transform`, `loss_method`, `reach_speed_m_s`, `snyder`, `reach:R<node>` or `diversion:D<node>`",
+          "description": "As get_hydrograph_settings names it: `transform`, `loss_method`, `reach_speed_m_s`, `snyder`, `reach:R<node>`, `diversion:D<node>`, or an engineer's choice: `land_cover_source`, `tc_formula`, `losses`",
           "type": "string"
         },
         "project_id": {
@@ -3211,7 +3211,7 @@
               "type": "object"
             }
           ],
-          "description": "A method name for `transform` or `loss_method`; m/s for `reach_speed_m_s`; else an object of the fields to set, e.g. {\"speed\": 2.0}. A diversion table is [inflow, diverted] pairs in m3/s: {\"kind\": \"table\", \"table\": [[0, 0], [10, 5]]}. A reach's lag_min comes from its length and speed: propose those."
+          "description": "A method name for `transform` or `loss_method`; m/s for `reach_speed_m_s`; else an object of the fields to set, e.g. {\"speed\": 2.0}. A diversion table is [inflow, diverted] pairs in m3/s: {\"kind\": \"table\", \"table\": [[0, 0], [10, 5]]}. A reach's lag_min comes from its length and speed: propose those. `land_cover_source` takes a source key, `tc_formula` a formula, `losses` {\"initial_loss_mm\", \"continuing_loss_mm_h\"}; options are in `choices`."
         },
         "version": {
           "anyOf": [

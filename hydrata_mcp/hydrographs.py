@@ -140,6 +140,17 @@ def _rain(aep_pcts, durations_min, arf):
 # ---------------------------------------------------------------------------
 # Settings and proposals
 # ---------------------------------------------------------------------------
+def _choices_say(choices) -> str:
+    """The three engineer's choices (land cover, Tc formula, losses): which no one has made, and the rule (TASK-5146, D5)."""
+    open_ = [k for k, c in (choices or {}).items() if isinstance(c, dict) and not c.get("chosen")]
+    if not open_:
+        return "Land cover, Tc formula and losses are chosen."
+    return (
+        f"Not chosen by the engineer: {', '.join(open_)}. Never pick one for them: propose with a basis "
+        "(propose_hydrograph_value) from `choices`; the engineer chooses in Hydrata."
+    )
+
+
 @_tool("get_hydrograph_settings")
 async def get_hydrograph_settings(
     project_id: Annotated[int, "The project ID"],
@@ -164,7 +175,7 @@ async def get_hydrograph_settings(
         f"{_plural(len(reaches), 'reach', 'reaches')} and {_plural(len(diversions), 'diversion')}; {len(accepted)} accepted, "
         f"{len(unaccepted)} not accepted, {_plural(len(open_proposals), 'open proposal')}. Show each value with its unit "
         "and source. Values start Not accepted and only a person accepts them, in Hydrata; a run made from values not "
-        "accepted is a Draft."
+        "accepted is a Draft. " + _choices_say(doc.get("choices"))
     )
     return json.dumps(
         {
@@ -181,6 +192,7 @@ async def get_hydrograph_settings(
             "open_proposals": open_proposals,
             "used_by_a_run": doc.get("used_by_a_run"),
             "land_use": doc.get("land_use"),
+            "choices": doc.get("choices"),
             "rule": ACCEPT_RULE,
             "say_to_user": say,
         },
@@ -194,21 +206,23 @@ async def propose_hydrograph_value(
     sub_catchments_id: Annotated[int, "The set's `sub_catchments_id`"],
     key: Annotated[
         str,
-        "As get_hydrograph_settings names it: `transform`, `loss_method`, `reach_speed_m_s`, `snyder`, `reach:R<node>` "
-        "or `diversion:D<node>`",
+        "As get_hydrograph_settings names it: `transform`, `loss_method`, `reach_speed_m_s`, `snyder`, `reach:R<node>`, "
+        "`diversion:D<node>`, or an engineer's choice: `land_cover_source`, `tc_formula`, `losses`",
     ],
     value: Annotated[
         str | float | dict[str, str | float | list[list[float]] | None],
         "A method name for `transform` or `loss_method`; m/s for `reach_speed_m_s`; else an object of the fields to set, "
         'e.g. {"speed": 2.0}. A diversion table is [inflow, diverted] pairs in m3/s: {"kind": "table", "table": '
-        "[[0, 0], [10, 5]]}. A reach's lag_min comes from its length and speed: propose those.",
+        "[[0, 0], [10, 5]]}. A reach's lag_min comes from its length and speed: propose those. `land_cover_source` takes a "
+        'source key, `tc_formula` a formula, `losses` {"initial_loss_mm", "continuing_loss_mm_h"}; options are in `choices`.',
     ],
     basis: Annotated[str, "REQUIRED, 1 to 300 characters: the measurement, source or reasoning a person can check"],
     version: Annotated[int | None, "Default: the draft, else the latest confirmed"] = None,
 ) -> str:
     """Propose one hydrograph setting with its basis. It changes nothing: a person must accept it in Hydrata;
     you cannot accept, revert, reject or edit a value, and no tool does. A newer proposal for the same key replaces your open one.
-    Tell the person it is waiting and what it would change (the reply gives before and after).
+    Tell the person it is waiting and what it would change (the reply gives before and after). The land-cover source, Tc
+    formula and losses are the engineer's choice: propose one only from `choices`, with a basis; never assume one.
     """
     reason = basis.strip() if isinstance(basis, str) else ""
     if not reason or len(reason) > 300:

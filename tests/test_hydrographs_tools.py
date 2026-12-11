@@ -845,3 +845,110 @@ async def test_propose_takes_a_table_rule_as_a_list_of_pairs(_server):
     )
     assert not result.get("isError"), result
     assert _body(route)["value"] == {"kind": "table", "table": [[0, 0], [10, 5]]}
+
+
+# ---- TASK-5146 (epic 5142, D5): the engineer chooses land cover, Tc formula and losses; the agent proposes with a basis ----------------
+CHOICES = {
+    "land_cover_source": {
+        "key": "land_cover_source",
+        "chosen": False,
+        "value": None,
+        "state": "not_chosen",
+        "options": {"covers_the_site": True, "sources": [{"key": "dea_landcover", "name": "DEA Land Cover"}]},
+    },
+    "tc_formula": {
+        "key": "tc_formula",
+        "chosen": True,
+        "value": "kirpich",
+        "state": "chosen",
+        "options": {"formulas": []},
+    },
+    "losses": {
+        "key": "losses",
+        "chosen": False,
+        "value": None,
+        "state": "not_chosen",
+        "options": {
+            "starting_point": {"il_mm": 27.0, "cl_mm_h": 4.5},
+            "nsw_continuing_loss_factor": {"factor": 0.4, "cl_mm_h": 1.8},
+        },
+    },
+}
+
+
+@respx.mock
+async def test_settings_shows_the_choices_and_says_which_the_engineer_has_not_made_land_cover_and_losses(_server):
+    respx.get(SETTINGS).mock(return_value=httpx.Response(200, json={**SETTINGS_DOC, "choices": CHOICES}))
+    data = _tool_json(
+        await _call_as_caller(_server, "get_hydrograph_settings", {"project_id": 42, "sub_catchments_id": 1})
+    )
+    assert data["choices"]["losses"]["options"]["nsw_continuing_loss_factor"]["factor"] == 0.4
+    assert "Not chosen by the engineer: land_cover_source, losses" in data["say_to_user"]
+    assert "Never pick one for them" in data["say_to_user"]
+
+
+@respx.mock
+async def test_settings_says_nothing_is_open_when_the_tc_formula_land_cover_and_losses_are_all_chosen(_server):
+    done = {k: {**v, "chosen": True} for k, v in CHOICES.items()}
+    respx.get(SETTINGS).mock(return_value=httpx.Response(200, json={**SETTINGS_DOC, "choices": done}))
+    data = _tool_json(
+        await _call_as_caller(_server, "get_hydrograph_settings", {"project_id": 42, "sub_catchments_id": 1})
+    )
+    assert "Land cover, Tc formula and losses are chosen." in data["say_to_user"]
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "key,value,basis",
+    [
+        ("land_cover_source", "dea_landcover", "Covers the site at 30 m"),
+        ("tc_formula", "kirpich", "Channelised flow path, slope known"),
+        ("losses", {"initial_loss_mm": 27.0, "continuing_loss_mm_h": 1.8}, "Data Hub row with the NSW 0.4 factor"),
+    ],
+)
+async def test_propose_land_cover_tc_formula_and_losses_send_the_key_value_and_basis_and_change_nothing(
+    _server, key, value, basis
+):
+    made = {"id": 9, "key": key, "status": "proposed", "value": value, "from": None, "basis": basis}
+    route = respx.post(PROPOSALS).mock(return_value=httpx.Response(201, json=made))
+    data = _tool_json(
+        await _call_as_caller(
+            _server,
+            "propose_hydrograph_value",
+            {"project_id": 42, "sub_catchments_id": 1, "key": key, "value": value, "basis": basis},
+        )
+    )
+    assert _body(route) == {"key": key, "value": value, "basis": basis}
+    assert (
+        data["outcome"] == "proposed"
+        and data["status"] == "waiting"
+        and "Nothing has changed yet" in data["say_to_user"]
+    )
+
+
+@respx.mock
+async def test_propose_a_tc_formula_without_a_basis_is_refused_before_anything_is_sent_and_a_refusal_is_told_by_name(
+    _server,
+):
+    route = respx.post(PROPOSALS).mock(return_value=httpx.Response(201, json={}))
+    result = await _call_as_caller(
+        _server,
+        "propose_hydrograph_value",
+        {"project_id": 42, "sub_catchments_id": 1, "key": "tc_formula", "value": "kirpich", "basis": " "},
+    )
+    assert result["isError"] is True and not route.called
+    refusal = {
+        "code": "source_not_covering",
+        "params": {"key": "nlcd_2021"},
+        "detail": "That land-cover source does not cover the site.",
+        "error_code": "SOURCE_NOT_COVERING",
+    }
+    respx.post(PROPOSALS).mock(return_value=httpx.Response(409, json=refusal))
+    data = _tool_json(
+        await _call_as_caller(
+            _server,
+            "propose_hydrograph_value",
+            {"project_id": 42, "sub_catchments_id": 1, "key": "land_cover_source", "value": "nlcd_2021", "basis": "x"},
+        )
+    )
+    assert data["outcome"] == "refused" and data["code"] == "source_not_covering" and "cannot accept" in data["rule"]
