@@ -3143,10 +3143,34 @@
       "readOnlyHint": false,
       "title": "Propose an external catchment for a river too large to extend to"
     },
-    "description": "Propose an external catchment: the HydroSHEDS catchment upstream of the terrain, for a river too large to extend to.\n\nOffer it after the person's own terrain and an extension have been ruled out (see the catchment finding's `fixes`).\nThe server copies the river and its crossing from the catchment finding for the terrain's box: no number you type is\nstored. It changes nothing until a PERSON accepts it on the map; applying its flow (their own series or a constant flow)\nis a person's act too, and no tool accepts, applies or acknowledges anything. Give the person `ui_url`.",
+    "description": "Propose an external catchment: the HydroSHEDS catchment upstream of the terrain, for a river too large to extend to.\n\nOffer it after the person's own terrain and an extension have been ruled out (see the catchment finding's `fixes`).\nThe server copies the river and its crossing from the catchment finding for the terrain's box: no number you type is\nstored. It changes nothing until a PERSON accepts it on the map; applying its flow (their own series or a constant flow)\nis a person's act too, and no tool accepts, applies or acknowledges anything. Give the person `ui_url`.\nWith hydrograph_network_id and hydrograph_point it also proposes a hydrograph run as the flow; a Draft run is refused.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "hydrograph_network_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "With hydrograph_point: the sub-catchments whose HEC-HMS run is proposed as the catchment's flow"
+        },
+        "hydrograph_point": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "With hydrograph_network_id: the point of that run, by name (CH0+100-03A-J, Outlet)"
+        },
         "lat": {
           "anyOf": [
             {
