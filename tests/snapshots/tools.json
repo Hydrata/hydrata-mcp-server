@@ -1521,6 +1521,31 @@
       "idempotentHint": false,
       "openWorldHint": false,
       "readOnlyHint": false,
+      "title": "Fetch the ARR Data Hub record for a project"
+    },
+    "description": "Fetch the ARR Data Hub record (temporal patterns, storm losses, ARF) for an Australian project, at the centre of its\nconfirmed sub-catchments. Runs in the background: read `design_data` in get_design_criteria soon after. Each call is a\nProject History entry and a new record. Only the engineer acknowledges it, on the Design rainfall panel.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "description": "The project ID (Contributor rights or above)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id"
+      ],
+      "type": "object"
+    },
+    "name": "fetch_design_data",
+    "title": "Fetch the ARR Data Hub record for a project"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
       "title": "Register an uploaded terrain"
     },
     "description": "Step 2 of a terrain import: register the PUT GeoTIFF as a Terrain and start the import.\n\nNeeds a launch-level agent key (the import can start AWS Batch); a read or\ndraft key gets 403 AGENT_LEVEL_INSUFFICIENT — the user creates a launch key\non the site's Agents page (/agents/).\n\nCall this only after the presigned PUT returned 200. Creates the Terrain row\n(status `creating`) and queues the import chain — reproject to UTM, publish\nthe layer + hillshade, style — which also seeds the project's six default\nboundary, friction, inflow, rainfall, building and mesh-region rows.\nReturns 202 with the terrain record; keep its `id` for get_terrain. A 400 UPLOAD_NOT_FOUND\nmeans no object is at `staging_key`: the PUT did not land (check its status\ncode and Content-Type) — do not retry finalize until it has.\n\nHeights the user says are on the ellipsoid (raw GPS or satellite heights): pass\nconvert_to_egm2008=True so a sea-level (EGM2008) copy is made after the import. For a\nterrain already in Hydrata, use convert_terrain_datum instead.",
@@ -1623,7 +1648,7 @@
       "readOnlyHint": true,
       "title": "Get the project's design criteria"
     },
-    "description": "Read the project's Design criteria: the engineer's design basis for working out flows (the minor and major\nstorms as AEP %, the time of concentration formula or 'not set', the runoff coefficients C, the rainfall (IDF)\ntable, the Minimum time of concentration `min_tc_min`: a shorter time is rounded up to it, usually 5 or 10 min,\nsensitivity, notes, the levels datum, `soil_moisture`: AMC I dry, II average or III wet, which hydrograph runs\napply to every curve number) and its warnings. Read them before\nexplaining or working out flows. Reads only: only a person changes the criteria, in the browser; relay the link.\nEach warning carries its subject_type ('design_criteria'), subject_id (the project) and fingerprint: dismiss one you\nhave checked with dismiss_warning, under the person's grant.",
+    "description": "Read the project's Design criteria: the engineer's design basis for working out flows (the minor and major\nstorms as AEP %, the time of concentration formula or 'not set', the runoff coefficients C, the rainfall (IDF)\ntable, the Minimum time of concentration `min_tc_min`: a shorter time is rounded up to it, usually 5 or 10 min,\nsensitivity, notes, the levels datum, `soil_moisture`: AMC I dry, II average or III wet, which hydrograph runs\napply to every curve number, `design_data`: the ARR Data Hub record, its losses, acknowledged or not) and its warnings. Read them before\nexplaining or working out flows. Reads only: only a person changes the criteria, in the browser; relay the link.\nEach warning carries its subject_type ('design_criteria'), subject_id (the project) and fingerprint: dismiss one you\nhave checked with dismiss_warning, under the person's grant.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

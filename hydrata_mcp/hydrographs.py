@@ -121,6 +121,10 @@ def refusal_text(body, status, what, *, accept_rule=False):
     if isinstance(reply.get("params"), dict) and reply["params"]:
         result["params"] = reply["params"]
     result["say_to_user"] = say
+    if reply.get("code") == "temporal_patterns_missing":  # TASK-5107: the way out exists now
+        result["next_step"] = (
+            "fetch_design_data, then read design_data in get_design_criteria. The engineer acknowledges the record."
+        )
     if accept_rule:
         result["rule"] = ACCEPT_RULE
     return json.dumps(result, indent=2)

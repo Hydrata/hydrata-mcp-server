@@ -57,6 +57,7 @@ READ_ONLY = {
 
 # changes something, nothing here spends compute; value = destructive?
 WRITES = {
+    "fetch_design_data": False,  # asks Hydrata to fetch the ARR Data Hub record; a repeat makes a new record; TASK-5107
     "dismiss_warning": False,  # one warning (advice) dismissed under the person's grant; takeable back; TASK-4666
     "add_observation_photo_link": False,
     "add_observations": False,
@@ -120,10 +121,10 @@ def test_tool_hints_the_three_groups_are_disjoint():
 
 async def test_tool_hints_the_table_names_every_one_of_the_51_tools(_server):
     tools = await _tools(_server)
-    assert len(tools) == 75
+    assert len(tools) == 76
     grouped = READ_ONLY | set(WRITES) | SPENDS_COMPUTE
     assert grouped == set(tools), {"unlisted": sorted(set(tools) - grouped), "stale": sorted(grouped - set(tools))}
-    assert len(READ_ONLY) + len(WRITES) + len(SPENDS_COMPUTE) == 75
+    assert len(READ_ONLY) + len(WRITES) + len(SPENDS_COMPUTE) == 76
 
 
 async def test_tool_hints_read_only_tools_say_read_only_and_not_destructive(_server):

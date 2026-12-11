@@ -465,6 +465,8 @@ TOOL_ANNOTATIONS = {
     # TASK-4666 (Decision 953 A): dismisses one warning (advice) under the person's grant; never accepts or rejects.
     "dismiss_warning": ("Dismiss a warning under the person's grant", False, False, True),
     "get_design_criteria": ("Get the project's design criteria", True, False, True),
+    # TASK-5107 (epic 5142, D2): a fetch from the public ARR Data Hub; a repeat makes a new record (not idempotent); never acknowledges
+    "fetch_design_data": ("Fetch the ARR Data Hub record for a project", False, False, False),
     # TASK-4716 (epic 4674 W8.5): the flow estimates of a set; the agent shows them, never chooses a formula or a C
     "get_flow_estimates": ("Read the flow estimates of sub-catchments", True, False, True),
     # TASK-4849 (epic 4814 W5.5, D16, H6): agents read, propose and ask for runs; only a person accepts. No accept tool.
