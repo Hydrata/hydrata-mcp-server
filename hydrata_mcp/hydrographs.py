@@ -250,6 +250,8 @@ async def propose_hydrograph_value(
     if status >= 400:
         return refusal_text(body, status, "the proposal", accept_rule=True)
     proposal = body if isinstance(body, dict) else {}
+    name = proposal.get("element_name")  # a reach or diversion by its name; the key (reach:R12) stays hidden (D15)
+    target = f"{str(key).partition(':')[0]} {_data(str(name))}" if name and ":" in str(key) else _data(str(key))
     result = {
         "outcome": "proposed",
         "status": "waiting",
@@ -257,7 +259,7 @@ async def propose_hydrograph_value(
         "proposal": proposal,
         "rule": ACCEPT_RULE,
         "say_to_user": (
-            f"Proposed {_data(str(key))} = {json.dumps(proposal.get('value', value))} (it was "
+            f"Proposed {target} = {json.dumps(proposal.get('value', value))} (it was "
             f"{json.dumps(proposal.get('from'))}). It is waiting: A person must accept it in Hydrata, on the Hydrographs step. "
             "Nothing has changed yet."
         ),

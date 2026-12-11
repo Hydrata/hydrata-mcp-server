@@ -353,6 +353,22 @@ async def test_propose_sends_key_value_and_basis_and_says_a_person_must_accept(_
 
 
 @respx.mock
+async def test_propose_says_the_reach_by_its_name_and_never_by_its_key(_server):
+    """TASK-5148 (D15): the sentence a person reads names the reach; the key reach:R3 is only what is sent."""
+    made = {**PROPOSED_REACH["proposal"], "id": 6, "status": "proposed", "key": "reach:R3", "element_name": "CH0+100-03A-R"}
+    route = respx.post(PROPOSALS).mock(return_value=httpx.Response(201, json=made))
+    data = _tool_json(
+        await _call_as_caller(
+            _server,
+            "propose_hydrograph_value",
+            {"project_id": 42, "sub_catchments_id": 1, "key": "reach:R3", "value": {"speed": 2.0}, "basis": "Measured 2 m/s"},
+        )
+    )
+    assert _body(route)["key"] == "reach:R3"
+    assert "CH0+100-03A-R" in data["say_to_user"] and "R3" not in data["say_to_user"]
+
+
+@respx.mock
 async def test_propose_without_a_basis_is_refused_before_anything_is_sent(_server):
     route = respx.post(PROPOSALS).mock(return_value=httpx.Response(201, json={}))
     for basis in ("", "   "):
