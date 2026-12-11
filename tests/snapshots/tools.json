@@ -1381,7 +1381,7 @@
             }
           ],
           "default": null,
-          "description": "For make_link: the note's id (get_sub_catchments, a sub-catchment's notes)"
+          "description": "For make_link: the note's id (get_sub_catchments detail_of, a sub-catchment's notes)"
         },
         "preview": {
           "default": true,

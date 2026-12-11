@@ -1727,6 +1727,11 @@ def _towradgi():
     return json.loads(TOWRADGI_22.read_text())
 
 
+def _plain(text) -> str:
+    """A name without the untrusted-data envelope the client wraps it in."""
+    return re.sub(r"</?untrusted-data[^>]*>", "", str(text)).strip()
+
+
 def _reply_bytes(result) -> int:
     """The bytes the client receives: the tool's text as sent."""
     return len(result["content"][0]["text"].encode())
@@ -1746,6 +1751,13 @@ async def test_sub_catchments_size_get_reply_on_22_pieces_is_under_20kb(_server)
     # every element keeps its name, position and drains-to
     assert all(s["name"] and s["drains_to"] and s["label_point"] for s in subs)
     assert all(n["name"] and "lon" in n and "lat" in n for n in data["version"]["nodes"])
+    # TASK-5151 (5148, D15): the API names every node and reach by the element-name rule although no one typed a name on any node (the
+    # fixture's names are what ``element_names.plan`` gives; test_sub_catchments_service_names_ in the hydrata repo reads them from a real set)
+    assert all(n["typed_name"] == "" for n in doc["version"]["nodes"])
+    assert all(re.fullmatch(r"CH[\d+]+-\d+[A-Z]-J\d*", _plain(n["name"])) for n in data["version"]["nodes"])
+    reaches = [k for k in data["version"]["links"] if k["kind"] == "reach"]
+    assert reaches and all(re.fullmatch(r"CH[\d+]+-\d+[A-Z]-R\d*", _plain(k["name"])) for k in reaches)
+    assert not re.search(r'"[JRS]\d+"', json.dumps(data["version"]["nodes"] + data["version"]["links"]))
     assert "facts" not in subs[0] and "detail_of" in data["version"]["summary"]
 
 

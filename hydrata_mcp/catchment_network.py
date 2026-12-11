@@ -6,9 +6,9 @@ create_sub_catchments  - divides a High resolution line's catchments into sub-ca
                          value), which the agent states before it divides. An old coarse result is refused with the
                          engine's sentence ('High res only', D20). A terrain too large for the web server is done on cloud
                          compute: the answer is 'creating', and get_sub_catchments waits for it.
-get_sub_catchments     - the sets of a line, or one set read compactly: nodes, sub-catchments, reaches and their facts (each
-                         fact's definition, unit and source once, in `fact_definitions`), the 'can share water' notes, the
-                         dragged boundaries and the proposals waiting for a person, and the marks ('The line has run again
+get_sub_catchments     - the sets of a line, or one set read compactly: nodes, sub-catchments and reaches by name and position; their
+                         facts and notes (each fact's definition, unit and source once, in `fact_definitions`; the 'can share
+                         water' notes with their ids) come one sub-catchment at a time from detail_of; the dragged boundaries and the proposals waiting for a person, and the marks ('The line has run again
                          since these were created.', 'Culverts have changed since these were created.'). Shapes stay on the
                          map; streams_of (W12.9, TASK-4575) gives the streams a divide goes on, as the map draws them.
 edit_sub_catchments    - divide a sub-catchment, merge two, move a node, add a forced point, or undo a dragged boundary, on
@@ -376,6 +376,7 @@ def _version(version, full=True, definitions=None, shapes_of=()) -> dict | None:
                 k: link.get(k)
                 for k in ("id", "kind", "from_node", "to_node", "from_outside", "to_outside", "line_link_id")
             },
+            **({"name": _data(link["name"])} if link.get("name") else {}),  # a reach or diversion by its 5148 name
             "facts": _compact_facts(link.get("facts"), definitions),
         }
         for link in version.get("links") or []
@@ -440,7 +441,7 @@ def _summary(version: dict) -> dict:
     out["links"] = [
         {
             k: link[k]
-            for k in ("id", "kind", "from_node", "to_node", "from_outside", "to_outside")
+            for k in ("id", "kind", "name", "from_node", "to_node", "from_outside", "to_outside")
             if link.get(k) is not None
         }
         for link in version["links"]
@@ -906,7 +907,9 @@ async def edit_sub_catchments(
     ] = "forced_point",
     drag_id: Annotated[str | None, "For undo_drag: the dragged boundary's `drag_id`"] = None,
     seq: Annotated[int | None, "For undo: the edit's `seq` (get_sub_catchments, version.hand_edits)"] = None,
-    note_id: Annotated[int | None, "For make_link: the note's id (get_sub_catchments, a sub-catchment's notes)"] = None,
+    note_id: Annotated[
+        int | None, "For make_link: the note's id (get_sub_catchments detail_of, a sub-catchment's notes)"
+    ] = None,
     reason: Annotated[
         str, "For make_link: one or two sentences the person reads before accepting (what you saw, and why)."
     ] = "",
@@ -934,7 +937,9 @@ async def edit_sub_catchments(
         return await _take_diversions_in(project_id, sub_catchments_id, preview)
     if kind == "make_link":
         if isinstance(note_id, bool) or not isinstance(note_id, int):
-            raise ToolError("make_link needs note_id (a sub-catchment's note in get_sub_catchments). Nothing was sent.")
+            raise ToolError(
+                "make_link needs note_id (a sub-catchment's note, from get_sub_catchments detail_of). Nothing was sent."
+            )
         payload = {"kind": "make_link", "note_id": note_id, "note": _reason(reason)}
         return await _propose_link(project_id, sub_catchments_id, payload)
     payload: dict = {"kind": kind}
