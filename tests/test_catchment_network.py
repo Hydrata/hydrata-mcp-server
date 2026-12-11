@@ -384,37 +384,45 @@ async def test_get_sub_catchments_reads_one_set_with_its_facts_and_no_shapes(_se
     respx.get(SET).mock(return_value=httpx.Response(200, json=doc))
     data = _tool_json(await _call_as_caller(_server, "get_sub_catchments", {"project_id": 42, "sub_catchments_id": 7}))
     version = data["version"]
-    assert data["outcome"] == "ready"
+    assert data["outcome"] == "ready" and "detail" not in data
+    # TASK-5151: the read is a summary (name, position, drains-to); the one asked for comes in full under `detail`
     one = version["sub_catchments"][0]
     assert one == {
         "id": 11,
         "label": 1,
         "drains_to": 31,
-        "drains_to_outside": None,
-        "line_catchment_id": 501,
         "area_ha": 8.0,
         "label_point": [149.15, -35.25],
-        "facts": {"area": 80_000.0, "mean_land_slope": 0.031},
-        "notes": [
-            {
-                "id": 88,
-                "kind": "can_share_water",
-                "other": 12,
-                "rise_m": 0.5,
-                "within_accuracy": False,
-                "lon": 149.11,
-                "lat": -35.25,
-            }
-        ],
+        "notes": 1,
     }
+    assert "summary" in version and "detail_of" in version["summary"]
+    data = _tool_json(
+        await _call_as_caller(
+            _server, "get_sub_catchments", {"project_id": 42, "sub_catchments_id": 7, "detail_of": 11}
+        )
+    )
+    full = data["detail"]["sub_catchment"]
+    assert full["facts"] == {"area": 80_000.0, "mean_land_slope": 0.031} and full["line_catchment_id"] == 501
+    assert full["notes"] == [
+        {
+            "id": 88,
+            "kind": "can_share_water",
+            "other": 12,
+            "rise_m": 0.5,
+            "within_accuracy": False,
+            "lon": 149.11,
+            "lat": -35.25,
+        }
+    ]
     assert data["fact_definitions"]["mean_land_slope"] == {
         "unit": "m/m",
         "definition": "The mean slope of the ground.",
         "source": "the kept drainage analysis",
     }
-    assert data["fact_definitions"]["length"]["unit"] == "m"
-    assert version["nodes"][0]["total_catchment"] == {"area": 120_000.0} and version["nodes"][0]["name"] == "Outlet A"
-    assert version["links"] == [
+    node = data["detail"]["node"]
+    assert node["total_catchment"] == {"area": 120_000.0} and node["name"] == "Outlet A"
+    assert node["lon"] == 149.1 and node["lat"] == -35.26
+    assert data["detail"]["links"] == [
         {
             "id": 51,
             "kind": "reach",
@@ -426,6 +434,8 @@ async def test_get_sub_catchments_reads_one_set_with_its_facts_and_no_shapes(_se
             "facts": {"length": 310.0},
         }
     ]
+    assert version["links"] == [{"id": 51, "kind": "reach", "from_node": 32, "to_node": 31}]
+    assert data["version"]["links"] == "1 (as in the summary read)"  # a detail read does not send the lists again
     assert "polygon" not in json.dumps(data) and "coordinates" not in json.dumps(data)
     assert version["drags"][0]["state"] == "waiting" and version["proposals"][0]["note_id"] == 88
     say = data["say_to_user"]
@@ -1346,7 +1356,21 @@ async def test_get_sub_catchments_reads_a_diverted_point_its_diversion_link_fact
     # a diverted point says where its water goes on to: the receiving drainage point (the diversion link's lower end)
     assert point["kind"] == "diverted_point" and point["diverted_to"] == 31
     assert all("diverted_to" not in n for n in version["nodes"] if n["kind"] != "diverted_point")
-    link = next(k for k in version["links"] if k["id"] == 52)
+    assert next(k for k in version["links"] if k["id"] == 52) == {
+        "id": 52,
+        "kind": "diversion",
+        "from_node": 33,
+        "to_node": 31,
+    }
+    # a link's facts come with one sub-catchment's detail (one draining to a node the link touches)
+    piece = next(x for x in version["sub_catchments"] if x["drains_to"] == 31)["id"]
+    respx.get(SET).mock(return_value=httpx.Response(200, json=_diverted_doc()))
+    data = _tool_json(
+        await _call_as_caller(
+            _server, "get_sub_catchments", {"project_id": 42, "sub_catchments_id": 7, "detail_of": piece}
+        )
+    )
+    link = next(k for k in data["detail"]["links"] if k["id"] == 52)
     assert link == {
         "id": 52,
         "kind": "diversion",
@@ -1632,7 +1656,13 @@ async def test_subcatchment_name_read_carries_the_permanent_id_name_provisional_
         31,
     )
     assert (b["id"], b["drains_to"]) == ("0b1c-b", "CH5+081-01A")
-    assert a["notes"][0]["other"] == "0b1c-b"  # the note names the other by its permanent ID
+    assert a["notes"] == 1
+    one = _tool_json(
+        await _call_as_caller(
+            _server, "get_sub_catchments", {"project_id": 42, "sub_catchments_id": 7, "detail_of": "CH5+081-01A"}
+        )
+    )["detail"]["sub_catchment"]
+    assert one["notes"][0]["other"] == "0b1c-b"  # the note names the other by its permanent ID
     names = data["version"]["names"]
     assert names["form"] == "chainage" and names["chainage_names"] is True and names["provisional"] is True
     assert names["changes"]["added"] == ["CH5+081-01A", "CH5+081-02A"]
@@ -1684,3 +1714,75 @@ async def test_subcatchment_name_edits_and_outlines_act_on_the_permanent_id(_ser
     )
     a, b = data["version"]["sub_catchments"]
     assert "outline" in b and "outline" not in a
+
+
+# ---------------------------------------------------------------------------
+# TASK-5151: no reply outgrows what an agent can read (22-piece Towradgi set)
+# ---------------------------------------------------------------------------
+MAX_REPLY_BYTES = 20_000
+TOWRADGI_22 = Path(__file__).parent / "fixtures" / "towradgi_22_sub_catchments.json"
+
+
+def _towradgi():
+    return json.loads(TOWRADGI_22.read_text())
+
+
+def _reply_bytes(result) -> int:
+    """The bytes the client receives: the tool's text as sent."""
+    return len(result["content"][0]["text"].encode())
+
+
+@respx.mock
+async def test_sub_catchments_size_get_reply_on_22_pieces_is_under_20kb(_server):
+    doc = _towradgi()
+    assert len(doc["version"]["sub_catchments"]) == 22
+    assert len(json.dumps(doc)) > 100_000  # the raw API reply is the size that once spilled to a file
+    respx.get(SET).mock(return_value=httpx.Response(200, json=doc))
+    result = await _call_as_caller(_server, "get_sub_catchments", {"project_id": 42, "sub_catchments_id": 7})
+    assert _reply_bytes(result) < MAX_REPLY_BYTES, _reply_bytes(result)
+    data = _tool_json(result)
+    subs = data["version"]["sub_catchments"]
+    assert len(subs) == 22 and len(data["version"]["nodes"]) == 22
+    # every element keeps its name, position and drains-to
+    assert all(s["name"] and s["drains_to"] and s["label_point"] for s in subs)
+    assert all(n["name"] and "lon" in n and "lat" in n for n in data["version"]["nodes"])
+    assert "facts" not in subs[0] and "detail_of" in data["version"]["summary"]
+
+
+@respx.mock
+async def test_sub_catchments_size_edit_reply_on_22_pieces_is_under_20kb(_server):
+    doc = {**_towradgi(), "edit": {"seq": 4, "kind": "divide", "label": "Divide a sub-catchment"}, "remeasured": [1, 2]}
+    respx.post(f"{SET}edits/").mock(return_value=httpx.Response(200, json=doc))
+    result = await _call_as_caller(
+        _server,
+        "edit_sub_catchments",
+        {"project_id": 42, "sub_catchments_id": 7, "kind": "divide", "lon": 150.9, "lat": -34.37},
+    )
+    assert _reply_bytes(result) < MAX_REPLY_BYTES, _reply_bytes(result)
+    data = _tool_json(result)
+    assert len(data["version"]["sub_catchments"]) == 22 and "summary" in data["version"]
+
+
+@respx.mock
+async def test_sub_catchments_size_detail_of_one_piece_is_under_20kb_and_full(_server):
+    respx.get(SET).mock(return_value=httpx.Response(200, json=_towradgi()))
+    result = await _call_as_caller(
+        _server, "get_sub_catchments", {"project_id": 42, "sub_catchments_id": 7, "detail_of": 4}
+    )
+    assert _reply_bytes(result) < MAX_REPLY_BYTES, _reply_bytes(result)
+    data = _tool_json(result)
+    piece = data["detail"]["sub_catchment"]
+    assert "longest_flow_path_length" in piece["facts"] and piece["id"] == "s-4"
+    assert "detail" in data["version"]["summary"] or "asked for" in data["version"]["summary"]
+    assert set(data["fact_definitions"]) >= {"area", "mean_land_slope"}
+
+
+@respx.mock
+async def test_sub_catchments_size_detail_of_an_unknown_piece_says_nothing_was_read(_server):
+    respx.get(SET).mock(return_value=httpx.Response(200, json=_towradgi()))
+    text = _tool_error_text(
+        await _call_as_caller(
+            _server, "get_sub_catchments", {"project_id": 42, "sub_catchments_id": 7, "detail_of": "nope"}
+        )
+    )
+    assert "Nothing was read" in text

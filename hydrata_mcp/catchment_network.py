@@ -37,6 +37,7 @@ internal names (the 'v2-catchment-network-*' routes, process type network_cut) a
 """
 
 import json
+import re
 from typing import Annotated, Literal
 
 from fastmcp.exceptions import ToolError
@@ -409,8 +410,86 @@ def _job(job) -> dict | None:
     return {k: job.get(k) for k in ("state", "runs_on", "sentence", "saved_version")}
 
 
-def _set(doc: dict, full=True, shapes_of=()) -> dict:
-    """One set of sub-catchments as an agent reads it (with the outlines of the sub-catchments ``shapes_of`` only)."""
+def _bare(value) -> str:
+    """A name without the untrusted-data wrapper, lower-cased, to match what an agent typed."""
+    return re.sub(r"</?untrusted-data>", "", str(value)).strip().lower()
+
+
+def _same_id(a, b) -> bool:
+    return a is not None and _bare(a) == _bare(b)
+
+
+def _summary(version: dict) -> dict:
+    """TASK-5151: the version cut to what an agent needs to find its way: each element's id, name, position and
+    drains-to. Facts, notes and reach facts come one element at a time (``detail_of``)."""
+    out = dict(version)
+    out["nodes"] = [
+        {k: n[k] for k in ("id", "kind", "name", "lon", "lat", "diverted_to", "culvert") if k in n}
+        for n in version["nodes"]
+    ]
+    keep = ("id", "name", "provisional", "label", "drains_to", "drains_to_node", "drains_to_outside", "area_ha")
+    out["sub_catchments"] = [
+        {
+            **{k: s[k] for k in keep if s.get(k) is not None},
+            "label_point": s.get("label_point"),
+            "notes": len(s.get("notes") or []),
+            **({"outline": s["outline"]} if "outline" in s else {}),
+        }
+        for s in version["sub_catchments"]
+    ]
+    out["links"] = [
+        {
+            k: link[k]
+            for k in ("id", "kind", "from_node", "to_node", "from_outside", "to_outside")
+            if link.get(k) is not None
+        }
+        for link in version["links"]
+    ]
+    return out
+
+
+def _detail(version: dict, wanted) -> dict:
+    """One sub-catchment in full: its facts and notes, its node's total catchment and the links at that node."""
+    piece = next(
+        (s for s in version["sub_catchments"] if any(_same_id(s.get(k), wanted) for k in ("id", "name", "label"))),
+        None,
+    )
+    if piece is None:
+        names = [str(s.get("name") or s.get("id")) for s in version["sub_catchments"]][:6]
+        raise ToolError(
+            f"No sub-catchment {wanted!r} in this set (for example {', '.join(names)}). Nothing was read: "
+            "give an `id` or `name` from the summary."
+        )
+    node_id = piece.get("drains_to_node", piece.get("drains_to"))
+    node = next((n for n in version["nodes"] if n.get("id") == node_id), None)
+    links = [
+        link for link in version["links"] if node_id is not None and node_id in (link["from_node"], link["to_node"])
+    ]
+    left_out: set = set()
+
+    def unshaped(facts):
+        # a fact that is a line of points (the longest flow path) is a shape: it stays on the map
+        kept = {}
+        for name, value in (facts or {}).items():
+            if isinstance(value, list) and len(value) > 2 and all(isinstance(v, list) for v in value):
+                left_out.add(name)
+            else:
+                kept[name] = value
+        return kept
+
+    piece = {**piece, "facts": unshaped(piece.get("facts"))}
+    node = {**node, "total_catchment": unshaped(node.get("total_catchment"))} if node else node
+    out = {"sub_catchment": piece, "node": node, "links": links}
+    if left_out:
+        out["left_out"] = f"{', '.join(sorted(left_out))}: a line of points; shapes stay on the map."
+    return out
+
+
+def _set(doc: dict, full=True, shapes_of=(), detail_of=None) -> dict:
+    """One set of sub-catchments as an agent reads it (with the outlines of the sub-catchments ``shapes_of`` only).
+
+    TASK-5151: a full read is a SUMMARY (id, name, position, drains-to), so no reply outgrows what an agent can read
+    (the CI test holds both tools under 20 KB on 22 pieces); ``detail_of`` gives one sub-catchment in full."""
     definitions: dict = {}
     out = {
         "sub_catchments_id": doc.get("id"),
@@ -428,8 +507,29 @@ def _set(doc: dict, full=True, shapes_of=()) -> dict:
         "version": _version(doc.get("version"), full, definitions, set(shapes_of or ())),
         "job": _job(doc.get("job")),
     }
+    version = out["version"]
+    if full and isinstance(version, dict) and "sub_catchments" in version:
+        if detail_of is not None:
+            out["detail"] = _detail(version, detail_of)
+            used = set((out["detail"]["sub_catchment"].get("facts") or {})) | set(
+                ((out["detail"]["node"] or {}).get("total_catchment") or {})
+            )
+            for link in out["detail"]["links"]:
+                used |= set(link.get("facts") or {})
+            definitions = {k: v for k, v in definitions.items() if k in used}
+        out["version"] = _summary(version)
+        if detail_of is not None:
+            # one element at a time: the lists are in the summary read, so they are not sent again with a detail
+            for listed in ("nodes", "sub_catchments", "links"):
+                out["version"][listed] = f"{len(version[listed])} (as in the summary read)"
+        out["version"]["summary"] = (
+            f"A summary: {_plural(len(version['sub_catchments']), 'sub-catchment')} with their names, positions and "
+            "where each drains to. Facts, notes and each reach's facts are left out"
+            + (" except for the one asked for (`detail`)" if detail_of is not None else "")
+            + ". Ask for one at a time with get_sub_catchments' detail_of (its `id` or `name`)."
+        )
     if full:
-        out["fact_definitions"] = definitions
+        out["fact_definitions"] = definitions if detail_of is not None else {}
         out["omitted"] = SHAPES_STAY
     return out
 
@@ -676,6 +776,11 @@ async def get_sub_catchments(
         "`streams`): the streams a divide goes on, as the map draws them. Every sub-catchment then says `has_stream` "
         "(false: no stream to divide on; add a forced point instead). At most 10.",
     ] = None,
+    detail_of: Annotated[
+        int | str | None,
+        "With sub_catchments_id: one sub-catchment in full (its `id` or `name`): its facts, its notes with their ids, "
+        "its node's total catchment and the reaches at that node. Without it the read is a summary.",
+    ] = None,
 ) -> str:
     """Read sub-catchments. Without sub_catchments_id: the project's sets (of one line, with delineation_id), each with its
     versions. With it: one set, waiting while it is created on cloud compute: its nodes (each with its total catchment's
@@ -718,7 +823,7 @@ async def get_sub_catchments(
         fetch, lambda d: not creating(d), timeout_seconds, poll_interval_seconds
     )
     doc = doc if isinstance(doc, dict) else {}
-    result = _set(doc, shapes_of=wanted)
+    result = _set(doc, shapes_of=wanted, detail_of=detail_of)
     job = result.get("job") or {}
     if timed_out:
         outcome = "timed_out"

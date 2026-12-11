@@ -2191,6 +2191,21 @@
           "default": null,
           "description": "Without sub_catchments_id: list the sets of this line"
         },
+        "detail_of": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "With sub_catchments_id: one sub-catchment in full (its `id` or `name`): its facts, its notes with their ids, its node's total catchment and the reaches at that node. Without it the read is a summary."
+        },
         "outlines_of": {
           "anyOf": [
             {
