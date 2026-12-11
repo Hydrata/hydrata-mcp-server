@@ -1,0 +1,14 @@
+{
+ "run_id": 7,
+ "edges": [],
+ "total_in_m3": 6000.0,
+ "rain_in_m3": 0.0,
+ "inflow_in_m3": 6000.0,
+ "left_in_model_m3": 1698.3,
+ "out_by_difference_m3": 4301.7,
+ "scale": null,
+ "sign_convention": "Flow out through an edge is positive; water that came in through an edge counts against its volume.",
+ "basis": "This run has no open edge: every boundary line is Reflective, so no water crossed an edge.",
+ "notes": [],
+ "frame_spacing_s": 30.0
+}

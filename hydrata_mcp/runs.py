@@ -496,6 +496,9 @@ async def get_run(
     number). When the culvert results cannot be read, `culverts` is absent and
     `culverts_note` says so; the rest of the run record is still good.
 
+    OPEN EDGES (a complete run): `edge_flows` lists each open edge (`name`, `type`, `volume_out_m3`, `peak_out_m3s`,
+    `peak_out_time_s`), `edge_flows_total` the water in and left. Facts only. Relay `edge_flows_note`.
+
     STABILITY (a complete run): `stability` is how the model behaved, graded from the run's own
     records: `class` (`boundary_fed`, `propagating`, `localised_persistent`, `local_transient`,
     `clip_artefact`, or null), `onset_sim_s` (seconds into the run), `location` (lon/lat of the
@@ -512,7 +515,9 @@ async def get_run(
         data["sww"] = await _sww_summary(run_id, data)
         data["ui_url"] = data["sww"].get("ui_url")
         if data.get("status") == "complete":
-            data.update(await _culvert_summary(run_id))
+            culverts, edges = await asyncio.gather(_culvert_summary(run_id), _edge_flows_summary(run_id))
+            data.update(culverts)
+            data.update(edges)
             stability = _stability_line(data)
             if stability:
                 data["say_to_user"] = f"Run {run_id}: {stability}"
@@ -633,6 +638,77 @@ async def _run_has_culverts(run_id) -> bool | None:
         return bool(await _culvert_rows(run_id))
     except Exception:
         return None
+
+
+# ---------------------------------------------------------------------------
+# TASK-5152 (epic 5142 D18): the flow in and out at each open edge, from hydrata's GET runs/<id>/edge-flows/
+# (gn_anuga.edge_flows). Facts only: nothing here grades or flags a result.
+# ---------------------------------------------------------------------------
+EDGE_FLOWS_CLIENT_TIMEOUT_S = 75.0  # hydrata reads the store once (its own 60 s budget), then serves it from its cache
+
+
+def _edge_line(edge: dict) -> str:
+    label = _data(edge.get("name")) or "an open edge"
+    out, peak = edge.get("volume_out_m3"), edge.get("peak_out_m3s")
+    words = f"{label} ({edge.get('type')}): "
+    words += f"{out:,.0f} m3 out" if isinstance(out, (int, float)) else "no volume read"
+    if isinstance(peak, (int, float)) and not isinstance(peak, bool):
+        words += f", peak {peak:.2f} m3/s"
+        when = edge.get("peak_out_time_s")
+        if isinstance(when, (int, float)) and not isinstance(when, bool):
+            words += f" at {_clock(when)} into the run"
+    came_in = edge.get("volume_in_m3")
+    if isinstance(came_in, (int, float)) and came_in > 0:
+        words += f" ({came_in:,.0f} m3 came in through it, already taken off the volume out)"
+    return words + "."
+
+
+async def _edge_flows_summary(run_id) -> dict:
+    """`edge_flows`, `edge_flows_total` and `edge_flows_note` for a complete run; best effort, never fails get_run."""
+    try:
+        body = await client.get(f"/runs/{run_id}/edge-flows/", timeout=EDGE_FLOWS_CLIENT_TIMEOUT_S)
+    except Exception as exc:
+        status = getattr(exc, "status", None)
+        if status == HTTPStatus.NOT_FOUND:
+            return {"edge_flows_note": f"Run {run_id} kept no playback store, so there are no edge flows to read."}
+        why = f"Hydrata answered {status}" if status else "the request failed"
+        return {
+            "edge_flows_note": f"The flow at the open edges of run {run_id} could not be read ({why}); the rest of the run record is good."
+        }
+    if not isinstance(body, dict) or not isinstance(body.get("edges"), list):
+        return {
+            "edge_flows_note": f"The flow at the open edges of run {run_id} could not be read; the rest of the run record is good."
+        }
+    edges = [
+        {
+            "name": _data(e.get("name")),
+            "type": e.get("type"),
+            "volume_out_m3": e.get("volume_out_m3"),
+            "volume_in_m3": e.get("volume_in_m3"),
+            "peak_out_m3s": e.get("peak_out_m3s"),
+            "peak_out_time_s": e.get("peak_out_time_s"),
+        }
+        for e in body["edges"]
+        if isinstance(e, dict)
+    ]
+    total = {
+        k: body.get(k)
+        for k in ("total_in_m3", "rain_in_m3", "inflow_in_m3", "left_in_model_m3", "out_by_difference_m3")
+    }
+    if not edges:
+        return {"edge_flows": [], "edge_flows_total": total, "edge_flows_note": str(body.get("basis") or "")}
+    went_in = total.get("total_in_m3")
+    head = (
+        f"{went_in:,.0f} m3 went in (rain + inflow)"
+        if isinstance(went_in, (int, float))
+        else "Rain and inflow could not be read"
+    )
+    left = total.get("left_in_model_m3")
+    if isinstance(left, (int, float)):
+        head += f"; {left:,.0f} m3 is left in the model at the end"
+    note = f"Flow out of each open edge of run {run_id}: {head}. " + " ".join(_edge_line(e) for e in edges)
+    note += f" {body.get('sign_convention') or ''} {body.get('basis') or ''}"
+    return {"edge_flows": edges, "edge_flows_total": total, "edge_flows_note": note.strip()}
 
 
 # ---------------------------------------------------------------------------
