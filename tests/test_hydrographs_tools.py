@@ -511,6 +511,97 @@ async def test_preview_gives_the_run_count_and_formula_at_no_cost_and_names_no_s
     assert "storm" not in data["say_to_user"].lower() and "rule" not in data  # no accept rule on a preview
 
 
+READINESS_DOC = {
+    **PREVIEW_DOC,
+    "run_count": None,
+    "counted": False,
+    "why_not_counted": {"code": "ifd_not_chosen", "params": {}, "detail": "No IFD dataset has been chosen."},
+    "readiness": {
+        "ready": False,
+        "blocking": ["ifd_dataset"],
+        "draft_if_run": True,
+        "network": 7,
+        "version": 2,
+        "note": "A request is refused only for the blocking items listed here.",
+        "items": [
+            {
+                "order": 1,
+                "key": "ifd_dataset",
+                "state": "open",
+                "blocks_run": True,
+                "who": "engineer",
+                "where": "Design rainfall panel, Source tab",
+                "say": "No IFD dataset has been chosen.",
+                "refusal_code": "ifd_not_chosen",
+            },
+            {
+                "order": 2,
+                "key": "datahub_fetch",
+                "state": "open",
+                "blocks_run": False,
+                "who": "engineer",
+                "where": "Design rainfall panel, Source tab",
+                "say": "Present but not acknowledged.",
+                "acknowledged": False,
+            },
+            {
+                "order": 3,
+                "key": "sub_catchments",
+                "state": "done",
+                "blocks_run": False,
+                "who": "engineer",
+                "where": "Sub-catchments panel",
+                "say": "Version 2 is confirmed.",
+            },
+            {
+                "order": 5,
+                "key": "land_cover",
+                "state": "open",
+                "blocks_run": False,
+                "who": "engineer",
+                "where": "Land use panel",
+                "say": "66 land-use values not accepted.",
+                "unaccepted_count": 66,
+                "unaccepted_examples": [{"element": "S1", "field": "cn"}],
+            },
+        ],
+    },
+}
+
+
+@respx.mock
+async def test_preview_readiness_lists_what_is_missing_in_order_and_says_the_first_thing_to_clear(_server):
+    route = respx.post(PREVIEW).mock(return_value=httpx.Response(200, json=READINESS_DOC))
+    data = _tool_json(
+        await _call_as_caller(
+            _server,
+            "preview_hydrograph_run",
+            {"project_id": 42, "aep_pcts": [1], "durations_min": [60], "sub_catchments_id": 7},
+        )
+    )
+    assert _body(route)["network"] == 7 and "version" not in _body(route)
+    assert data["event_count"] is None and data["counted"] is False and data["ready"] is False
+    assert [i["key"] for i in data["readiness"]] == ["ifd_dataset", "datahub_fetch", "sub_catchments", "land_cover"]
+    assert data["readiness"][0]["blocks_run"] is True and data["readiness"][0]["who"] == "engineer"
+    say = data["say_to_user"]
+    assert "No IFD dataset has been chosen" in say and "Design rainfall panel" in say and "Draft" in say
+    assert "Say the count" not in say and "0 events" not in say  # nothing was counted: no count to say
+
+
+@respx.mock
+async def test_preview_readiness_a_counted_preview_carries_the_list_and_still_says_the_count(_server):
+    doc = {**PREVIEW_DOC, "counted": True, "readiness": {**READINESS_DOC["readiness"], "ready": True, "blocking": []}}
+    doc["readiness"]["items"] = [dict(i, blocks_run=False) for i in doc["readiness"]["items"]]
+    respx.post(PREVIEW).mock(return_value=httpx.Response(200, json=doc))
+    data = _tool_json(
+        await _call_as_caller(
+            _server, "preview_hydrograph_run", {"project_id": 42, "aep_pcts": [1], "durations_min": [60, 120]}
+        )
+    )
+    assert data["ready"] is True and "20 events" in data["say_to_user"] and "Draft" in data["say_to_user"]
+    assert [i["key"] for i in data["readiness"]][0] == "ifd_dataset"
+
+
 @respx.mock
 async def test_preview_passes_arf_only_when_given(_server):
     route = respx.post(PREVIEW).mock(return_value=httpx.Response(200, json=PREVIEW_DOC))

@@ -2853,7 +2853,7 @@
       "readOnlyHint": true,
       "title": "Preview a hydrograph run's event count"
     },
-    "description": "Preview a hydrograph run: how many events it would run (AEPs x durations x patterns), at no cost; nothing is\nstored or started. Say the count to the person before request_hydrograph_run. Read-only.\nThe rain is the project's design rainfall: the IDF table a person chose, spread in Australia by the ten ARR 2019\npatterns (an ensemble), elsewhere by one pattern. ARF is opt-in (`arf`). Losses: IL/CL in Australia, curve number\nelsewhere; no pre-burst, no baseflow. No flood scenarios use these hydrographs yet.",
+    "description": "Preview a hydrograph run: how many events it would run (AEPs x durations x patterns), at no cost; nothing is\nstored or started. Say the count to the person before request_hydrograph_run. Also lists what is still missing\n(`readiness`, in order); a run is refused only for items that block. Read-only.\nThe rain is the project's design rainfall: the IDF table a person chose, spread in Australia by the ten ARR 2019\npatterns (an ensemble), elsewhere by one pattern. ARF is opt-in (`arf`). Losses: IL/CL in Australia, curve number\nelsewhere; no pre-burst, no baseflow. No flood scenarios use these hydrographs yet.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -2889,6 +2889,30 @@
         "project_id": {
           "description": "The project ID",
           "type": "integer"
+        },
+        "sub_catchments_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The set to check (default: the newest)"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Version (default: draft, else latest confirmed)"
         }
       },
       "required": [

@@ -468,9 +468,33 @@ def _formula(doc: dict) -> str | None:
     )
 
 
+READINESS_KEEP = (
+    "order",
+    "key",
+    "state",
+    "blocks_run",
+    "who",
+    "where",
+    "say",
+    "unaccepted_count",
+    "acknowledged",
+    "missing",
+)
+
+
+def _readiness_view(doc: dict) -> dict:
+    """The preview's list of what is missing, in the order a person clears it (the API's own order), trimmed to what is said."""
+    found = doc.get("readiness") or {}
+    items = [{k: i[k] for k in READINESS_KEEP if k in i} for i in found.get("items") or [] if isinstance(i, dict)]
+    return {"ready": found.get("ready"), "draft_if_run": found.get("draft_if_run"), "readiness": items}
+
+
 def _preview_view(doc: dict) -> dict:
     events = doc.get("storms") or []
     return {
+        **_readiness_view(doc),
+        "counted": doc.get("counted", True),
+        "why_not_counted": doc.get("why_not_counted"),
         "event_count": doc.get("run_count"),
         "run_count": doc.get("run_count"),  # machine key of the API: the number of events
         "formula": _formula(doc),
@@ -488,9 +512,20 @@ def _preview_view(doc: dict) -> dict:
 
 
 def _say_preview(view: dict) -> str:
+    items = view.get("readiness") or []
+    open_items = [i for i in items if i.get("state") == "open"]
+    first = next((i for i in open_items if i.get("blocks_run")), None) or (open_items[0] if open_items else None)
+    todo = ""
+    if first:
+        order = "; ".join("{}. {} ({}, {})".format(i["order"], i["key"], i["who"], i["where"]) for i in open_items)
+        todo = f" Still open, in the order to clear them: {order}. First: {first['say']}"
+    draft = " A run made now would be a Draft until the open items are cleared." if view.get("draft_if_run") else ""
+    if view.get("counted") is False:
+        why = (view.get("why_not_counted") or {}).get("detail") or "The rain cannot be worked out yet."
+        return f"No events counted: {why}{todo} A request is refused only for the items marked blocks_run.{draft}"
     return (
         f"{_plural(view['event_count'] or 0, 'event')} ({view['formula'] or 'one event'}), at no cost: nothing is stored or "
-        f"started. {NO_SCENARIOS} Say the count to the person before asking for the run."
+        f"started. {NO_SCENARIOS} Say the count to the person before asking for the run.{todo}{draft}"
     )
 
 
@@ -504,15 +539,23 @@ async def preview_hydrograph_run(
         "Opt-in areal reduction factors {duration_min: factor, above 0 and at most 1}; leave out for none. Pass only with "
         "the person's say-so and state the factors",
     ] = None,
+    sub_catchments_id: Annotated[int | None, "The set to check (default: the newest)"] = None,
+    version: Annotated[int | None, "Version (default: draft, else latest confirmed)"] = None,
 ) -> str:
     """Preview a hydrograph run: how many events it would run (AEPs x durations x patterns), at no cost; nothing is
-    stored or started. Say the count to the person before request_hydrograph_run. Read-only.
+    stored or started. Say the count to the person before request_hydrograph_run. Also lists what is still missing
+    (`readiness`, in order); a run is refused only for items that block. Read-only.
     The rain is the project's design rainfall: the IDF table a person chose, spread in Australia by the ten ARR 2019
     patterns (an ensemble), elsewhere by one pattern. ARF is opt-in (`arf`). Losses: IL/CL in Australia, curve number
     elsewhere; no pre-burst, no baseflow. No flood scenarios use these hydrographs yet.
     """
 
-    body, status = await _send(_runs(project_id, "preview/"), {"rain": _rain(aep_pcts, durations_min, arf)})
+    payload: dict[str, Any] = {"rain": _rain(aep_pcts, durations_min, arf)}
+    if sub_catchments_id is not None:
+        payload["network"] = sub_catchments_id
+    if version is not None:
+        payload["version"] = version
+    body, status = await _send(_runs(project_id, "preview/"), payload)
     if status >= 400:
         return refusal_text(body, status, "the preview")
     view = _preview_view(body if isinstance(body, dict) else {})
@@ -539,7 +582,7 @@ async def request_hydrograph_run(
     """
 
     rain = _rain([aep_pct], durations_min, arf)
-    shown, status = await _send(_runs(project_id, "preview/"), {"rain": rain})
+    shown, status = await _send(_runs(project_id, "preview/"), {"rain": rain, "network": sub_catchments_id})
     if status >= 400:
         return refusal_text(shown, status, "the run")
     preview = _preview_view(shown if isinstance(shown, dict) else {})
