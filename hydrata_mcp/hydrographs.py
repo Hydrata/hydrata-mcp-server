@@ -503,7 +503,13 @@ async def get_hydrograph_run(
 # Runs to a flood model: propose an inflow, read one series (TASK-5149)
 # ---------------------------------------------------------------------------
 def _check_view(check: dict) -> dict:
-    return {k: check.get(k) for k in ("id", "status", "code", "detail") if check.get(k) is not None}
+    return {k: check.get(k) for k in ("id", "status", "state", "reason", "code", "detail") if check.get(k) is not None}
+
+
+def _closing_zero_sentence(found) -> str:
+    """The API's own sentence about the closing 0 row (D5, D18: a fact, said to the person), or ''."""
+    sentence = (found or {}).get("sentence") if isinstance(found, dict) else None
+    return f" {_data(str(sentence))}" if sentence else ""
 
 
 @_tool("propose_inflow_link")
@@ -557,6 +563,7 @@ async def propose_inflow_link(
     )
     if (doc.get("series") or {}).get("unavailable"):
         say += " No checks of a series yet: " + _data(str(doc["series"]["unavailable"].get("detail")))
+    say += _closing_zero_sentence((doc.get("series") or {}).get("closing_zero"))
     result = {
         "outcome": "proposed",
         "status": "waiting",
@@ -635,6 +642,7 @@ async def get_hydrograph_series(
         f"{' (the design pattern)' if doc.get('is_design') else ''}: {len(values)} values every {doc.get('step_s')} s from "
         f"{doc.get('start_utc')}, peak {doc.get('peak')} m3/s. {TIMES_RULE}"
     )
+    say += _closing_zero_sentence(doc.get("closing_zero"))
     if doc.get("draft"):
         say += " Draft run: it cannot feed an inflow until what makes it Draft is cleared (draft_reasons)."
     return _fit_series(head, values, start, say)

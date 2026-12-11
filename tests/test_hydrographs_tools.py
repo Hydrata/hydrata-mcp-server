@@ -355,13 +355,25 @@ async def test_propose_sends_key_value_and_basis_and_says_a_person_must_accept(_
 @respx.mock
 async def test_propose_says_the_reach_by_its_name_and_never_by_its_key(_server):
     """TASK-5148 (D15): the sentence a person reads names the reach; the key reach:R3 is only what is sent."""
-    made = {**PROPOSED_REACH["proposal"], "id": 6, "status": "proposed", "key": "reach:R3", "element_name": "CH0+100-03A-R"}
+    made = {
+        **PROPOSED_REACH["proposal"],
+        "id": 6,
+        "status": "proposed",
+        "key": "reach:R3",
+        "element_name": "CH0+100-03A-R",
+    }
     route = respx.post(PROPOSALS).mock(return_value=httpx.Response(201, json=made))
     data = _tool_json(
         await _call_as_caller(
             _server,
             "propose_hydrograph_value",
-            {"project_id": 42, "sub_catchments_id": 1, "key": "reach:R3", "value": {"speed": 2.0}, "basis": "Measured 2 m/s"},
+            {
+                "project_id": 42,
+                "sub_catchments_id": 1,
+                "key": "reach:R3",
+                "value": {"speed": 2.0},
+                "basis": "Measured 2 m/s",
+            },
         )
     )
     assert _body(route)["key"] == "reach:R3"
@@ -1040,6 +1052,68 @@ async def test_propose_inflow_by_the_points_name_returns_the_four_checks_and_say
     assert "cannot accept" in data["rule"]
 
 
+CLOSING = {
+    "added": True,
+    "sentence": "A closing 0 row was added one step (5 min) after the last value, because the tail had fallen to 1 % of the peak "
+    "(0.1 of 10 m3/s), at most 2 %.",
+}
+
+
+@respx.mock
+async def test_propose_inflow_says_the_closing_zero_row_as_a_fact_and_says_nothing_when_none_was_added(_server):
+    args = {
+        "project_id": 42,
+        "sub_catchments_id": 1,
+        "point": "J2",
+        "inflow_id": 3,
+        "feature_id": "f.1",
+        "scenario_id": 5,
+    }
+    respx.get(f"{BASE}/projects/42/").mock(return_value=httpx.Response(200, json={"id": 42, "base_map": 7}))
+    closed = {**PROPOSED_LINK, "series": {**PROPOSED_LINK["series"], "closing_zero": CLOSING}}
+    respx.post(LINKS).mock(return_value=httpx.Response(201, json=closed))
+    data = _tool_json(await _call_as_caller(_server, "propose_inflow_link", args))
+    assert CLOSING["sentence"] in data["say_to_user"] and data["series"]["closing_zero"]["added"] is True
+    plain = {**PROPOSED_LINK, "series": {**PROPOSED_LINK["series"], "closing_zero": None}}
+    respx.post(LINKS).mock(return_value=httpx.Response(201, json=plain))
+    data = _tool_json(await _call_as_caller(_server, "propose_inflow_link", args))
+    assert "closing 0 row" not in data["say_to_user"] and data["series"]["closing_zero"] is None
+
+
+@respx.mock
+async def test_propose_inflow_without_a_scenario_carries_the_four_checks_two_of_them_not_checked(_server):
+    not_checked = [
+        {
+            "id": i,
+            "status": "not_checked",
+            "state": "not_checked",
+            "reason": "no scenario given",
+            "code": "not_checked",
+            "detail": "x",
+        }
+        for i in ("time_base", "run_length")
+    ]
+    plain = {k: v for k, v in PROPOSED_LINK.items() if k not in ("scenario", "checks", "series")} | {
+        "scenario": None,
+        "series": {"unavailable": {"code": "scenario_required", "detail": "Say a scenario."}},
+        "checks": [
+            *not_checked,
+            {"id": "counted_twice", "status": "ok", "code": "counted_once", "detail": "Nothing here is counted twice."},
+            {"id": "draft", "status": "ok", "code": "accepted_inputs", "detail": "Run 10 used accepted values only."},
+        ],
+    }
+    respx.post(LINKS).mock(return_value=httpx.Response(201, json=plain))
+    respx.get(f"{BASE}/projects/42/").mock(return_value=httpx.Response(200, json={"id": 42, "base_map": 7}))
+    args = {"project_id": 42, "sub_catchments_id": 1, "point": "J2", "inflow_id": 3, "feature_id": "f.1"}
+    data = _tool_json(await _call_as_caller(_server, "propose_inflow_link", args))
+    by_id = {c["id"]: c for c in data["checks"]}
+    assert set(by_id) == {"time_base", "run_length", "counted_twice", "draft"}
+    assert all(
+        (by_id[i]["state"], by_id[i]["reason"]) == ("not_checked", "no scenario given")
+        for i in ("time_base", "run_length")
+    )
+
+
 @respx.mock
 async def test_propose_inflow_without_a_location_lists_the_inflow_locations_and_posts_nothing(_server):
     route = respx.post(LINKS).mock(return_value=httpx.Response(201, json=PROPOSED_LINK))
@@ -1122,6 +1196,28 @@ async def test_series_of_one_point_and_event_is_values_only_and_the_91_rows_fit_
         and "91 values" in data["say_to_user"]
     )
     assert len(result["content"][0]["text"].encode()) < 20_000
+
+
+@respx.mock
+async def test_series_read_says_a_closing_zero_row_follows_when_linked_and_nothing_when_the_tail_is_flat_to_zero(
+    _server,
+):
+    said = {
+        "added": False,
+        "sentence": "These values are as the run kept them; an inflow link made from them gets a closing 0 row added.",
+    }
+    respx.get(f"{RUNS}10/series/").mock(
+        return_value=httpx.Response(200, json={**SERIES_HEAD, "count": 3, "values": [0, 5, 0.1], "closing_zero": said})
+    )
+    args = {"project_id": 42, "run_id": 10, "point": "J2", "duration_min": 60}
+    data = _tool_json(await _call_as_caller(_server, "get_hydrograph_series", args))
+    assert said["sentence"] in data["say_to_user"] and data["closing_zero"]["added"] is False
+    respx.get(f"{RUNS}10/series/").mock(
+        return_value=httpx.Response(200, json={**SERIES_HEAD, "count": 3, "values": [0, 5, 0], "closing_zero": None})
+    )
+    assert (
+        "closing 0 row" not in _tool_json(await _call_as_caller(_server, "get_hydrograph_series", args))["say_to_user"]
+    )
 
 
 @respx.mock
