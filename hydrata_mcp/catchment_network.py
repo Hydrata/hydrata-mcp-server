@@ -783,16 +783,13 @@ async def get_sub_catchments(
         "its node's total catchment and the reaches at that node. Without it the read is a summary.",
     ] = None,
 ) -> str:
-    """Read sub-catchments. Without sub_catchments_id: the project's sets (of one line, with delineation_id), each with its
-    versions. With it: one set, waiting while it is created on cloud compute: its nodes (each with its total catchment's
-    facts; a diverted point says the node its water goes on to, `diverted_to`), sub-catchments (id, label, where its
-    label sits as `label_point`, the node it drains to, area, facts and its 'can share water' notes with their ids),
-    reaches and links with their facts (a diversion's: area arriving, length, fall, slope, drain depth), the dragged
-    boundaries and their state (waiting, in the terrain, kept as drawn), the proposals waiting for a person, and
-    `sentences` to relay (for example 'The line has run again since these were created.', or 'Diversions changed
-    under Catchments. Take the diversions in.', which never holds a confirm). Each fact's unit, definition and source is given
-    once, in `fact_definitions`. Shapes stay on the map, except the outlines you ask for with outlines_of, and the
-    streams a divide goes on with streams_of (aim a divide at one). `timed_out` is normal: read again later. Read-only.
+    """Read sub-catchments. Without sub_catchments_id: the project's sets (one line each, with delineation_id) and their
+    versions. With it: one set, waiting while it is created on cloud compute. The default reply is a summary: each
+    sub-catchment's name, position, where it drains to, and counts of nodes, reaches and links; the dragged boundaries
+    and their state, the proposals waiting for a person, and `sentences` to relay (these never hold a confirm). Facts and
+    notes (with their ids) for one sub-catchment, its node's total catchment and its reaches come from detail_of. Outlines
+    and streams only for the ones you ask for (outlines_of, streams_of). `timed_out` is normal: read again later.
+    Read-only.
     """
     wanted = list(outlines_of or [])
     if len(wanted) > MAX_OUTLINES:
