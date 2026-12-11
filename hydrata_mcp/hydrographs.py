@@ -346,6 +346,7 @@ def _results(results: dict | None) -> dict | None:
             "storm_count": len(ens.get("storms") or []),  # machine key: the number of events in the run
             "design": {
                 loc: {
+                    "name": d.get("name"),
                     "peak": (d.get("series") or {}).get("peak"),
                     "units": (d.get("series") or {}).get("units"),
                     "time_of_peak": (d.get("series") or {}).get("time_of_peak"),
@@ -360,11 +361,16 @@ def _results(results: dict | None) -> dict | None:
     return out
 
 
-def _edge_sentence(edge: dict) -> str:
+def _named(loc: str, ens: dict) -> str:
+    """The name of a location for a person (the key `J12` stays the machine key); the key where the run holds no name."""
+    return str(((ens.get("design") or {}).get(loc) or {}).get("name") or loc)
+
+
+def _edge_sentence(edge: dict, ens: dict) -> str:
     """'J1 at 60 min (the shortest of the durations run: 60, 120 min)': from the real {location, duration_min, edge, durations_run}."""
     side = "shortest" if edge.get("edge") == "first" else "longest"
     run = ", ".join(str(d) for d in edge.get("durations_run") or [])
-    return f"{edge.get('location')} at {edge.get('duration_min')} min (the {side} of the durations run: {run} min)"
+    return f"{_named(edge.get('location'), ens)} at {edge.get('duration_min')} min (the {side} of the durations run: {run} min)"
 
 
 def _say_results(run: dict, view: dict) -> str:
@@ -374,7 +380,7 @@ def _say_results(run: dict, view: dict) -> str:
         critical = ens.get("critical") or {}
         names = _outlet_first(critical)
         shown = [
-            f"{loc} {critical[loc].get('duration_min')} min {_m3s(critical[loc].get('statistic'))} m3/s "
+            f"{_named(loc, ens)} {critical[loc].get('duration_min')} min {_m3s(critical[loc].get('statistic'))} m3/s "
             f"(design pattern {critical[loc].get('design_pattern')})"
             for loc in names[:LOCATIONS_SAID]
         ]
@@ -387,7 +393,7 @@ def _say_results(run: dict, view: dict) -> str:
         if edges:
             text += (
                 " Edge-critical (the critical duration is the shortest or longest run, so a wider range may find a worse "
-                f"one): {'; '.join(_edge_sentence(e) for e in edges)}."
+                f"one): {'; '.join(_edge_sentence(e, ens) for e in edges)}."
             )
         if ens.get("excluded_durations"):
             text += (
@@ -399,7 +405,7 @@ def _say_results(run: dict, view: dict) -> str:
         return ""
     kinds = {loc: p.get("kind") for loc, p in points.items() if isinstance(p, dict)}
     shown = [
-        f"{loc} {_data(str(points[loc].get('name'))) + ' ' if points[loc].get('name') else ''}"
+        f"{_data(str(points[loc].get('name'))) if points[loc].get('name') else loc} "
         f"{_m3s(points[loc].get('peak'))} m3/s at {points[loc].get('time_of_peak')}"
         for loc in _outlet_first(points, kinds)[:LOCATIONS_SAID]
     ]
