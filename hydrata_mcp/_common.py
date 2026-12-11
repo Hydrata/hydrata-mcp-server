@@ -474,6 +474,14 @@ TOOL_ANNOTATIONS = {
     "propose_hydrograph_value": ("Propose a hydrograph value (a person accepts it)", False, False, False),
     "list_hydrograph_runs": ("List a project's hydrograph runs", True, False, True),
     "get_hydrograph_run": ("Read one hydrograph run", True, False, True),
+    # TASK-5149 (epic 5142): a proposal a person accepts on the map; and one point's series of one event, read-only
+    "propose_inflow_link": (
+        "Propose an ANUGA inflow from a hydrograph point (a person accepts it)",
+        False,
+        False,
+        False,
+    ),
+    "get_hydrograph_series": ("Read one point's hydrograph series", True, False, True),
     # a POST, but it only counts the events: nothing is stored and nothing is spent
     "preview_hydrograph_run": ("Preview a hydrograph run's event count", True, False, True),
     # starts a Batch job (SPENDS_COMPUTE); no cost to the project; the same inputs return the live run, so a repeat is safe

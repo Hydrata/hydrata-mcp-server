@@ -330,6 +330,7 @@ READ_TOOLS = {
     "get_hydrograph_settings",  # TASK-4849
     "list_hydrograph_runs",
     "get_hydrograph_run",
+    "get_hydrograph_series",  # TASK-5149
     "preview_hydrograph_run",  # a POST that only counts events
     "get_idf_table",  # TASK-4031
     "list_temporal_patterns",
@@ -346,7 +347,7 @@ class TestToolAnnotations:
         tools = {t["name"]: t for t in _parse(resp)["result"]["tools"]}
         assert (
             len(tools)
-            == 76  # +TASK-5107 fetch_design_data; +TASK-4849 six hydrograph tools and TASK-4031 four rainfall tools; +TASK-4898/4899 four whole-catchment tools (epic 4882)
+            == 78  # +TASK-5149 propose_inflow_link and get_hydrograph_series; +TASK-5107 fetch_design_data; +TASK-4849 six hydrograph tools and TASK-4031 four rainfall tools; +TASK-4898/4899 four whole-catchment tools (epic 4882)
         )  # +TASK-4756 get_flow_estimates; +TASK-4666 dismiss_warning; +TASK-4592 list_open_items; +TASK-4489 get_stream_corridor; +TASK-4487 propose_culvert_openings; +TASK-4486 the four sub-catchment tools
         for name, tool in tools.items():
             ann = tool.get("annotations") or {}

@@ -1789,6 +1789,63 @@
       "idempotentHint": true,
       "openWorldHint": false,
       "readOnlyHint": true,
+      "title": "Read one point's hydrograph series"
+    },
+    "description": "Read one point's hydrograph series of one event: m3/s values from start_utc every step_s seconds, under 20 KB. Read-only.\nTo feed a flood model use propose_inflow_link; never retype the values.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "duration_min": {
+          "description": "The event's duration in minutes",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "First value to return, when a series needs more than one reply",
+          "type": "integer"
+        },
+        "pattern": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The event's pattern number; default the design pattern"
+        },
+        "point": {
+          "description": "The point's name as the run names it (e.g. CH0+100-03A-J)",
+          "type": "string"
+        },
+        "project_id": {
+          "description": "The project ID",
+          "type": "integer"
+        },
+        "run_id": {
+          "description": "The run's `id`",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id",
+        "run_id",
+        "point",
+        "duration_min"
+      ],
+      "type": "object"
+    },
+    "name": "get_hydrograph_series",
+    "title": "Read one point's hydrograph series"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
       "title": "Read the hydrograph settings of sub-catchments"
     },
     "description": "Read a set of sub-catchments' hydrograph settings: each value with its unit, its source (typed, or a default and\nwhere it comes from), whether a person accepted it, and any open proposal; the methods, Snyder's Ct and Cp, each reach\nand each diversion. `unaccepted` lists the keys not accepted: a run made from them is a Draft. To change a value, use\npropose_hydrograph_value; only a person accepts. Read-only.",
@@ -3237,6 +3294,77 @@
     },
     "name": "propose_hydrograph_value",
     "title": "Propose a hydrograph value (a person accepts it)"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Propose an ANUGA inflow from a hydrograph point (a person accepts it)"
+    },
+    "description": "Propose that a network point feeds an Inflow location of the flood model: it returns the four checks (time base, run\nlength, counted twice, draft). It changes nothing: a person accepts it on the map. A Draft run is refused. Without\ninflow_id and feature_id it lists the Inflow locations. Nothing is copied by hand.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "feature_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The Inflow location's feature id"
+        },
+        "inflow_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The Inflow layer id; omit with feature_id to list the Inflow locations"
+        },
+        "point": {
+          "description": "The network point by its name as the run names it (e.g. CH0+100-03A-J), from get_hydrograph_run",
+          "type": "string"
+        },
+        "project_id": {
+          "description": "The project ID (Contributor rights or above)",
+          "type": "integer"
+        },
+        "scenario_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The scenario whose event the four checks are read for"
+        },
+        "sub_catchments_id": {
+          "description": "The set's `sub_catchments_id`",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id",
+        "sub_catchments_id",
+        "point"
+      ],
+      "type": "object"
+    },
+    "name": "propose_inflow_link",
+    "title": "Propose an ANUGA inflow from a hydrograph point (a person accepts it)"
   },
   {
     "annotations": {

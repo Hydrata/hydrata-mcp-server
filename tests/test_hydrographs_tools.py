@@ -753,7 +753,7 @@ async def test_tool_texts_use_the_glossary_words_events_not_storms_and_never_num
     mine = {
         t.name: t for t in await _server.mcp.list_tools() if "hydrograph" in t.name and t.name != "get_flow_hydrograph"
     }
-    assert len(mine) == 6
+    assert len(mine) == 7
     for name, tool in mine.items():
         text = f"{tool.description} {json.dumps(tool.parameters)}"
         assert "HEC" not in text.upper().replace("CHECK", ""), name
@@ -952,3 +952,209 @@ async def test_propose_a_tc_formula_without_a_basis_is_refused_before_anything_i
         )
     )
     assert data["outcome"] == "refused" and data["code"] == "source_not_covering" and "cannot accept" in data["rule"]
+
+
+# ---- TASK-5149 (epic 5142): propose an inflow link from a point; read one point's series; the map route ---------------------------------
+
+LINKS = f"{BASE}/projects/42/inflow-links/"
+LOCATIONS = f"{BASE}/projects/42/inflow-locations/"
+PROPOSED_LINK = {
+    "id": 9,
+    "network": 1,
+    "point": "J2",
+    "point_name": "CH0+100-03A-J",
+    "point_kind": "junction",
+    "inflow": 3,
+    "feature_id": "inf_1_north.1",
+    "location_name": "North inflow",
+    "status": "not_accepted",
+    "accepted": False,
+    "proposed_by_agent": True,
+    "scenario": {"id": 5, "name": "Towradgi 1% AEP", "inflow": 3, "duration_s": 7200, "event": 12},
+    "series": {"name": "1pct_60min_tp3_J2", "display_name": "1%AEP 60min TP3 CH0+100-03A-J", "run": 10, "usable": True},
+    "checks": [
+        {
+            "id": "time_base",
+            "status": "warn",
+            "code": "time_base_shifted",
+            "detail": "Hydrograph starts 2031-03-15T12:00:00Z · shifted +1 h",
+            "params": {},
+        },
+        {
+            "id": "run_length",
+            "status": "ok",
+            "code": "run_length_ok",
+            "detail": "Towradgi ends later · 100 % of the volume is inside",
+        },
+        {"id": "counted_twice", "status": "ok", "code": "counted_once", "detail": "Nothing here is counted twice."},
+        {"id": "draft", "status": "ok", "code": "accepted_inputs", "detail": "Run 10 used accepted values only."},
+    ],
+}
+
+
+@respx.mock
+async def test_propose_inflow_by_the_points_name_returns_the_four_checks_and_says_a_person_accepts_on_the_map(_server):
+    route = respx.post(LINKS).mock(return_value=httpx.Response(201, json=PROPOSED_LINK))
+    respx.get(f"{BASE}/projects/42/").mock(return_value=httpx.Response(200, json={"id": 42, "base_map": 7}))
+    data = _tool_json(
+        await _call_as_caller(
+            _server,
+            "propose_inflow_link",
+            {
+                "project_id": 42,
+                "sub_catchments_id": 1,
+                "point": "CH0+100-03A-J",
+                "inflow_id": 3,
+                "feature_id": "inf_1_north.1",
+                "scenario_id": 5,
+            },
+        )
+    )
+    assert _body(route) == {
+        "network": 1,
+        "point": "CH0+100-03A-J",
+        "inflow": 3,
+        "feature_id": "inf_1_north.1",
+        "scenario": 5,
+    }
+    assert data["outcome"] == "proposed" and data["status"] == "waiting" and data["link"]["id"] == 9
+    assert [c["id"] for c in data["checks"]] == ["time_base", "run_length", "counted_twice", "draft"]
+    assert "shifted +1 h" in data["say_to_user"] and "a person must accept it on the map" in data["say_to_user"]
+    assert "Use as ANUGA inflow" in data["map_route"] and data["ui_url"].endswith("/catalogue/#/map/7?panel=hydrology")
+    assert "cannot accept" in data["rule"]
+
+
+@respx.mock
+async def test_propose_inflow_without_a_location_lists_the_inflow_locations_and_posts_nothing(_server):
+    route = respx.post(LINKS).mock(return_value=httpx.Response(201, json=PROPOSED_LINK))
+    respx.get(LOCATIONS).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "project": 42,
+                "locations": [{"inflow": 3, "feature_id": "inf_1_north.1", "name": "North inflow", "link": None}],
+            },
+        )
+    )
+    data = _tool_json(
+        await _call_as_caller(
+            _server, "propose_inflow_link", {"project_id": 42, "sub_catchments_id": 1, "point": "CH0+100-03A-J"}
+        )
+    )
+    assert (
+        data["outcome"] == "choose_a_location"
+        and data["locations"][0]["feature_id"] == "inf_1_north.1"
+        and not route.called
+    )
+
+
+@respx.mock
+async def test_propose_inflow_on_a_draft_hydrograph_run_is_refused_by_name(_server):
+    refusal = {
+        "code": "draft_fetch_not_acknowledged",
+        "params": {"run": 10, "draft": True},
+        "detail": "Draft: run 10 stands on an ARR Data Hub fetch the engineer has not acknowledged, so it cannot feed an inflow.",
+        "error_code": "DRAFT_FETCH_NOT_ACKNOWLEDGED",
+    }
+    respx.post(LINKS).mock(return_value=httpx.Response(409, json=refusal))
+    data = _tool_json(
+        await _call_as_caller(
+            _server,
+            "propose_inflow_link",
+            {"project_id": 42, "sub_catchments_id": 1, "point": "J2", "inflow_id": 3, "feature_id": "inf_1_north.1"},
+        )
+    )
+    assert (
+        data["outcome"] == "refused"
+        and data["code"] == "draft_fetch_not_acknowledged"
+        and "cannot feed an inflow" in json.dumps(data)
+    )
+
+
+SERIES_HEAD = {
+    "run": 10,
+    "point": "J2",
+    "point_name": "CH0+100-03A-J",
+    "duration_min": 60,
+    "pattern": 3,
+    "is_design": True,
+    "units": "m3/s",
+    "step_s": 300,
+    "start_utc": "2031-03-15T12:00:00+00:00",
+    "peak": 39.1,
+    "time_of_peak": "2031-03-15T12:50:00+00:00",
+    "draft": False,
+    "draft_reasons": [],
+}
+
+
+@respx.mock
+async def test_series_of_one_point_and_event_is_values_only_and_the_91_rows_fit_whole(_server):
+    values = [round(i * 0.4321, 3) for i in range(91)]
+    route = respx.get(f"{RUNS}10/series/").mock(
+        return_value=httpx.Response(200, json={**SERIES_HEAD, "count": 91, "values": values})
+    )
+    result = await _call_as_caller(
+        _server, "get_hydrograph_series", {"project_id": 42, "run_id": 10, "point": "CH0+100-03A-J", "duration_min": 60}
+    )
+    data = _tool_json(result)
+    assert dict(route.calls[0].request.url.params) == {"point": "CH0+100-03A-J", "duration": "60"}
+    assert (
+        data["values"] == values
+        and data["next_offset"] is None
+        and data["step_s"] == 300
+        and "91 values" in data["say_to_user"]
+    )
+    assert len(result["content"][0]["text"].encode()) < 20_000
+
+
+@respx.mock
+async def test_series_size_a_long_series_comes_in_pages_each_under_20_kb(_server):
+    values = [round(i * 0.123457, 3) for i in range(6000)]
+    respx.get(f"{RUNS}10/series/").mock(
+        return_value=httpx.Response(200, json={**SERIES_HEAD, "count": 6000, "values": values})
+    )
+    seen, offset = [], 0
+    while offset is not None:
+        result = await _call_as_caller(
+            _server,
+            "get_hydrograph_series",
+            {"project_id": 42, "run_id": 10, "point": "J2", "duration_min": 60, "offset": offset},
+        )
+        assert len(result["content"][0]["text"].encode()) < 20_000
+        data = _tool_json(result)
+        seen += data["values"]
+        offset = data["next_offset"]
+        assert data["returned"] == len(data["values"]) > 0
+    assert seen == values
+
+
+@respx.mock
+async def test_series_of_a_draft_run_says_so(_server):
+    respx.get(f"{RUNS}10/series/").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                **SERIES_HEAD,
+                "draft": True,
+                "draft_reasons": [{"code": "losses_not_chosen"}],
+                "count": 2,
+                "values": [0.0, 1.0],
+            },
+        )
+    )
+    data = _tool_json(
+        await _call_as_caller(
+            _server, "get_hydrograph_series", {"project_id": 42, "run_id": 10, "point": "J2", "duration_min": 60}
+        )
+    )
+    assert data["draft"] is True and "Draft run" in data["say_to_user"]
+
+
+@respx.mock
+async def test_get_hydrograph_run_names_the_map_route_for_an_inflow(_server):
+    respx.get(f"{RUNS}10/").mock(return_value=httpx.Response(200, json=_ensemble_run()))
+    respx.get(f"{BASE}/projects/42/").mock(return_value=httpx.Response(200, json={"id": 42, "base_map": 7}))
+    data = _tool_json(await _call_as_caller(_server, "get_hydrograph_run", {"project_id": 42, "run_id": 10}))
+    assert "Use as ANUGA inflow" in data["map_route"] and data["ui_url"].endswith("?panel=hydrology")
+    assert "propose_inflow_link" in data["say_to_user"]

@@ -34,6 +34,7 @@ READ_ONLY = {
     "get_hydrograph_settings",  # reads the settings; only a person accepts (TASK-4849)
     "list_hydrograph_runs",
     "get_hydrograph_run",
+    "get_hydrograph_series",  # reads one point's series; changes nothing (TASK-5149)
     "preview_hydrograph_run",  # a POST that only counts events; nothing stored, no cost
     "get_idf_table",  # the rainfall tables; only a person chooses one (TASK-4031)
     "list_temporal_patterns",
@@ -81,6 +82,7 @@ WRITES = {
     "presign_terrain_upload": False,
     "set_comparison_tolerance": False,
     "propose_hydrograph_value": False,  # a proposal a person accepts in Hydrata; nothing is applied (TASK-4849)
+    "propose_inflow_link": False,  # a proposal a person accepts on the map; feeds nothing until then (TASK-5149)
     "derive_design_storm": False,  # stores ONE new rainfall series, attached to nothing (TASK-4031)
     "merge_terrains": False,  # a new merged terrain; the inputs are kept
     "propose_external_catchment": False,  # a proposal a person accepts; changes nothing by itself (TASK-4908)
@@ -121,10 +123,10 @@ def test_tool_hints_the_three_groups_are_disjoint():
 
 async def test_tool_hints_the_table_names_every_one_of_the_51_tools(_server):
     tools = await _tools(_server)
-    assert len(tools) == 76
+    assert len(tools) == 78
     grouped = READ_ONLY | set(WRITES) | SPENDS_COMPUTE
     assert grouped == set(tools), {"unlisted": sorted(set(tools) - grouped), "stale": sorted(grouped - set(tools))}
-    assert len(READ_ONLY) + len(WRITES) + len(SPENDS_COMPUTE) == 76
+    assert len(READ_ONLY) + len(WRITES) + len(SPENDS_COMPUTE) == 78
 
 
 async def test_tool_hints_read_only_tools_say_read_only_and_not_destructive(_server):
