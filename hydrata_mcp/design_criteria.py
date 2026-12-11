@@ -4,7 +4,7 @@ get_design_criteria - the engineer's design basis (hydrata GET /api/v2/anuga/pro
                       and major storms (AEP), the time of concentration formula (or 'not set'), the runoff coefficients,
                       the rainfall (IDF) table, the minimum time of concentration, whether the sensitivity is shown, the
                       notes, the levels datum, the soil moisture (AMC I / II / III, TASK-5081), the ARR Data Hub record (`design_data`,
-                      TASK-5107: present, its date, its storm losses, acknowledged or not) and the warnings, each with what dismiss_warning needs. It reads only:
+                      TASK-5107: present, its date, its storm losses, acknowledged or not; `ifd`, TASK-5147: the IFD datasets and the engineer's choice) and the warnings, each with what dismiss_warning needs. It reads only:
                       only a person changes the criteria (Hydrata refuses an agent key that tries, AGENT_KEY_SCOPE), in
                       the browser. A warning is advice: an agent may dismiss one it has checked (dismiss_warning, subject
                       'design_criteria', the project's id), under the person's grant.
@@ -88,6 +88,66 @@ def _fetch_entry(entry):
     }
 
 
+IFD_RULE = (
+    "Only the engineer chooses the IFD dataset, on the Design rainfall panel: there is no default, nothing is preselected and "
+    "Hydrata refuses an agent key (403). Explain each dataset to the engineer from its `description` (the Data Hub's own words, by id in `descriptions`) and "
+    "its depths; do not choose for them. With no dataset chosen there is no design run. Give the user the link to the panel."
+)
+
+
+def _ifd_description(about) -> str:
+    about = about if isinstance(about, dict) else {}
+    return _data(" | ".join(f"{k}: {v}" for k, v in about.items() if v))
+
+
+def ifd_view(ifd) -> dict | None:
+    """The IFD datasets the Data Hub gave for the point and the engineer's choice (``design_data.ifd``), small (no depth grids).
+    A dataset names its ``grid`` (durations and AEP columns) and its ``description`` (the Data Hub's printed words) by id, so text
+    the sets share is sent once."""
+    if not isinstance(ifd, dict):
+        return None
+    chosen = ifd.get("chosen") if isinstance(ifd.get("chosen"), dict) else None
+    return {
+        "record": ifd.get("record"),
+        "fetched": ifd.get("fetched"),
+        "unit": ifd.get("unit"),
+        "label_format": ifd.get("label_format"),
+        "accessed_time_zone": ifd.get("accessed_time_zone"),
+        "groups": ifd.get("groups") or {},
+        "grids": ifd.get("grids") or {},
+        "descriptions": {k: _ifd_description(v) for k, v in (ifd.get("descriptions") or {}).items()},
+        "chosen": (
+            {
+                "dataset": chosen.get("dataset"),
+                "label": _data(str(chosen.get("label") or "")),
+                "chosen_by": chosen.get("chosen_by"),
+                "chosen_at": chosen.get("chosen_at"),
+                "from_newest_record": chosen.get("from_newest_record"),
+            }
+            if chosen
+            else None
+        ),
+        "datasets": [
+            {
+                "key": d.get("key"),
+                "group": d.get("group"),
+                "name": _data(str(d.get("name") or "")),
+                "version": d.get("version"),
+                "accessed": d.get("accessed"),
+                "grid": d.get("grid"),
+                "description": d.get("description"),
+                "depth_mm_at_1pct_aep": d.get("depth_mm_at_1pct_aep"),
+            }
+            for d in ifd.get("datasets") or []
+            if isinstance(d, dict)
+        ],
+        "skipped": [
+            {"key": s.get("key"), "code": s.get("code")} for s in ifd.get("skipped") or [] if isinstance(s, dict)
+        ],
+        "rule": IFD_RULE,
+    }
+
+
 def design_data_view(doc: dict) -> dict:
     """The ARR Data Hub record as the design-criteria doc gives it (``design_data``), small: the patterns are not here."""
     data = doc.get("design_data")
@@ -98,6 +158,7 @@ def design_data_view(doc: dict) -> dict:
         "fetching": bool(data.get("fetching")),
         "fetch_point": data.get("fetch_point"),
         "last_fetch": _fetch_entry(data.get("last_fetch")),
+        "ifd": ifd_view(data.get("ifd")),
     }
     if record:
         losses = record.get("losses") if isinstance(record.get("losses"), dict) else {}
@@ -115,6 +176,7 @@ def design_data_view(doc: dict) -> dict:
                 "not_for_direct_use_in_urban_areas": bool(losses.get("not_for_direct_use_in_urban_areas")),
             },
             "temporal_pattern_region": _data(str(patterns.get("code") or "")),
+            "ifd_datasets": record.get("ifd_datasets"),
             "acknowledged": bool(record.get("acknowledged")),
             "acknowledged_at": record.get("acknowledged_at"),
             "acknowledged_by": record.get("acknowledged_by"),
@@ -158,6 +220,13 @@ def _say(view: dict) -> str:
     if data["present"]:
         state = "acknowledged" if data["record"]["acknowledged"] else "waiting for the engineer to acknowledge it"
         text += f" ARR Data Hub record fetched {data['record']['fetched_at']}, {state}."
+        ifd = data.get("ifd")
+        if ifd and ifd["datasets"]:
+            text += (
+                f" The engineer has chosen the IFD dataset {ifd['chosen']['label']}."
+                if ifd["chosen"]
+                else f" {len(ifd['datasets'])} IFD datasets came back and the engineer has not chosen one: no design run until they do."
+            )
     else:
         text += " No ARR Data Hub record yet (fetch_design_data)."
     n = view["open_warning_count"]
