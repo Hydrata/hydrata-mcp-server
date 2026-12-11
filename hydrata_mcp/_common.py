@@ -346,6 +346,8 @@ mcp = FastMCP(
         "and the mass-balance line; it is not a gauge reading. The browser's Profile panel has a Flow tab that "
         "draws the same hydrograph for a line the person draws; there is no other results hydrograph screen, so "
         "never promise one, and never promise an output or a screen that no tool here produces. "
+        "DEPTHS AT NAMED PLACES: sample_result(run_id, points, names) gives the peak depth, level and speed at each; "
+        "a line gives a profile. Say a point outside the model has no result. "
         "HYDROGRAPHS: say the event count (preview_hydrograph_run) before request_hydrograph_run. Only a person accepts a "
         "proposed value, chooses the rainfall table, switches Mean or Median, or attaches a design storm. "
         "PERMISSIONS: say once, at the start, that claude.ai will ask to allow each Hydrata tool the first time it "
@@ -374,6 +376,8 @@ TOOL_ANNOTATIONS = {
     "get_run": ("Get a run's full record", True, False, True),
     # TASK-4032: a POST that only reads the playback store.
     "get_flow_hydrograph": ("Flow across a line for a run", True, False, True),
+    # TASK-4871: a GET that reads the run's max rasters.
+    "sample_result": ("Read a run's depths at points or along a line", True, False, True),
     "list_runs": ("List a project's runs", True, False, True),
     "get_terrain": ("Wait for a terrain import", True, False, True),
     # TASK-4108: read the ground (point heights; a profile along a line) before placing a structure on it.

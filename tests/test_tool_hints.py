@@ -21,6 +21,7 @@ pytestmark = pytest.mark.asyncio
 READ_ONLY = {
     "describe_input_kinds",
     "get_flow_hydrograph",  # a POST, but it only reads the playback store
+    "sample_result",  # TASK-4871: reads the run's max rasters
     "get_observation_comparison",
     "get_project",
     "get_run",
@@ -123,10 +124,10 @@ def test_tool_hints_the_three_groups_are_disjoint():
 
 async def test_tool_hints_the_table_names_every_one_of_the_51_tools(_server):
     tools = await _tools(_server)
-    assert len(tools) == 78
+    assert len(tools) == 79
     grouped = READ_ONLY | set(WRITES) | SPENDS_COMPUTE
     assert grouped == set(tools), {"unlisted": sorted(set(tools) - grouped), "stale": sorted(grouped - set(tools))}
-    assert len(READ_ONLY) + len(WRITES) + len(SPENDS_COMPUTE) == 78
+    assert len(READ_ONLY) + len(WRITES) + len(SPENDS_COMPUTE) == 79
 
 
 async def test_tool_hints_read_only_tools_say_read_only_and_not_destructive(_server):

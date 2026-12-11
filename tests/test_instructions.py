@@ -176,7 +176,8 @@ def test_instructions_v2_negative_control_the_duration_patterns_have_teeth():
 # TASK-5089 (11-12-26): lowered 13316 -> 12846 (main 12636 + 210): 4814's HYDROGRAPHS/RAINFALL paragraph cut from 680
 # to one 210-char rule, kept because it is a spend and person-only rule: say the event count before request_hydrograph_run, and
 # only a person accepts a value, chooses the rainfall table, switches Mean or Median, or attaches a design storm.
-INSTRUCTIONS_LENGTH_CAP = 12846
+# TASK-4871 (12-12-26): raised 12846 -> 13023 (+177): one sentence naming sample_result in the results step (an AC of 4871).
+INSTRUCTIONS_LENGTH_CAP = 13023
 SAFETY_RULES_FIRST_CHARS = 2000
 
 

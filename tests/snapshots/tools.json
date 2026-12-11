@@ -3644,6 +3644,94 @@
       "idempotentHint": true,
       "openWorldHint": false,
       "readOnlyHint": true,
+      "title": "Read a run's depths at points or along a line"
+    },
+    "description": "The run's peak depth, water level and speed at named places, or along a line.\n\nReads the published max rasters (what the map shows). Per point: `depth_max_m`, `stage_max_m`,\n`velocity_max_ms`, `inside_model`, and `message` when there is no result. A line gives `profile`.\nNo time of peak is kept; say so. Relay `say_to_user`. Read-only.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "line": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Instead of points: [[lon, lat], ...] (2 to 150) to read a profile along"
+        },
+        "names": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional place name for each point, in order, echoed back"
+        },
+        "points": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Up to 100 [longitude, latitude] pairs in WGS84 (longitude FIRST)"
+        },
+        "run_id": {
+          "description": "The run ID (a complete run)",
+          "type": "integer"
+        },
+        "samples": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Profile samples along the line (default 50, at most 200)"
+        }
+      },
+      "required": [
+        "run_id"
+      ],
+      "type": "object"
+    },
+    "name": "sample_result",
+    "title": "Read a run's depths at points or along a line"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
       "title": "Read ground levels at points"
     },
     "description": "Read the ground level of a terrain at points, to place a culvert, inflow or boundary on the ground.\n\nReturns `samples`: for each point you gave, in order, `lon`, `lat` and `level`\n(the terrain's own height in metres, on the terrain's vertical datum: see\nget_terrain `vertical_datum`). `level` is null where the terrain has no\ndata or the point lies outside it: say so, never treat it as zero. These\nare the same values the browser's Profile panel reads. Read-only; changes nothing.",

@@ -579,3 +579,93 @@ class TestGetRunEdgeFlows:
         route = respx.get(f"{BASE}/runs/77/edge-flows/").mock(return_value=httpx.Response(200, json={}))
         data = json.loads(await _server.get_run(run_id=77))
         assert not route.called and "edge_flows" not in data and "edge_flows_note" not in data
+
+
+# TASK-4871 (epic 5142): sample_result. The mocked hydrata replies (tests/data/result_sample_*.json) are the REAL
+# replies of GET runs/<id>/result-sample/ on real GeoTIFF result rasters, not hand-made shapes.
+def _sample_body(name, run_id=77):
+    from pathlib import Path
+
+    body = json.loads((Path(__file__).parent / "data" / name).read_text())
+    return {**body, "run_id": run_id}
+
+
+class TestSampleResult:
+    @respx.mock
+    async def test_sample_result_points_gives_depth_level_speed_by_the_names_asked(self, _server):
+        route = respx.get(f"{BASE}/runs/77/result-sample/").mock(
+            return_value=httpx.Response(200, json=_sample_body("result_sample_points.json"))
+        )
+        data = json.loads(
+            await _server.sample_result(
+                run_id=77,
+                points=[[149.2492184697536, -37.02512470008873], [10.0, 10.0], [149.2487744228421, -37.02531336923158]],
+                names=["Pioneer Bridge", "Elsewhere", "Mill Street"],
+            )
+        )
+        sent = route.calls.last.request.url.params["points"]
+        assert sent.startswith("MULTIPOINT((149.2492184697536 -37.02512470008873)")
+        first, second, third = data["points"]
+        assert first["name"] == "Pioneer Bridge" and first["depth_max_m"] == 0.7 and first["stage_max_m"] == 50.7
+        assert first["velocity_max_ms"] == 0.52
+        assert second["name"] == "Elsewhere" and second["inside_model"] is False
+        assert "Pioneer Bridge: depth 0.7 m, level 50.7 m, speed 0.52 m/s" in data["say_to_user"]
+        assert "Elsewhere: This point is outside the model area, so the run has no result here." in data["say_to_user"]
+        assert "Mill Street: No depth was recorded at this point" in data["say_to_user"]
+        assert "time of peak is not kept" in data["say_to_user"]
+
+    @respx.mock
+    async def test_sample_result_line_gives_a_profile_and_its_deepest_sample(self, _server):
+        route = respx.get(f"{BASE}/runs/77/result-sample/").mock(
+            return_value=httpx.Response(200, json=_sample_body("result_sample_profile.json"))
+        )
+        data = json.loads(
+            await _server.sample_result(run_id=77, line=[[149.2485, -37.0258], [149.2503, -37.0258]], samples=4)
+        )
+        params = route.calls.last.request.url.params
+        assert (
+            params["line"].startswith("LINESTRING(149.2485 -37.0258, 149.2503 -37.0258)") and params["samples"] == "4"
+        )
+        assert "points" not in params
+        assert len(data["profile"]["samples"]) == 4 and data["profile"]["max_depth_m"] == 1.8
+        assert "169.59 m" in data["say_to_user"] and "deepest 1.8 m" in data["say_to_user"]
+
+    @respx.mock
+    async def test_sample_result_refuses_bad_input_before_any_request(self, _server):
+        from fastmcp.exceptions import ToolError
+
+        for kwargs in (
+            {},
+            {"points": [[1.0, 2.0]], "line": [[1.0, 2.0], [3.0, 4.0]]},
+            {"points": [[200.0, 2.0]]},
+            {"points": [[1.0, 2.0]], "names": ["a", "b"]},
+            {"points": [[1.0, 2.0]] * 101},
+            {"line": [[1.0, 2.0]]},
+        ):
+            with pytest.raises(ToolError):
+                await _server.sample_result(run_id=77, **kwargs)
+        assert not respx.calls
+
+    @respx.mock
+    async def test_sample_result_a_run_with_no_result_rasters_says_so(self, _server):
+        respx.get(f"{BASE}/runs/77/result-sample/").mock(
+            return_value=httpx.Response(
+                404, json={"error_code": "NO_RESULT_RASTERS", "detail": "This run has no published max depth."}
+            )
+        )
+        data = json.loads(await _server.sample_result(run_id=77, points=[[1.0, 2.0]]))
+        assert data["outcome"] == "no_result_rasters"
+        assert "no published" in data["say_to_user"] and "77" in data["say_to_user"]
+
+    @respx.mock
+    async def test_sample_result_a_run_that_is_not_there_is_an_error_not_a_no_result(self, _server):
+        from hydrata_mcp.client import HydrataAPIError
+
+        respx.get(f"{BASE}/runs/77/result-sample/").mock(
+            return_value=httpx.Response(404, json={"success": False, "code": "not_found"})
+        )
+        with pytest.raises(HydrataAPIError):
+            await _server.sample_result(run_id=77, points=[[1.0, 2.0]])
+
+    async def test_sample_result_is_named_in_the_results_step_of_the_instructions(self, _server):
+        assert "sample_result" in _server.mcp.instructions

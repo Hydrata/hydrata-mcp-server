@@ -2,8 +2,11 @@
 
 import asyncio
 import json
+import math
 from http import HTTPStatus
 from typing import Annotated
+
+from fastmcp.exceptions import ToolError
 
 from ._common import _data, _tool, client
 from ._helpers import (
@@ -872,6 +875,118 @@ async def get_flow_hydrograph(
     # geometry); a run that modelled a culvert (or whose culverts cannot be read) gets the conditional sentence.
     if await _run_has_culverts(run_id) is not False:
         body["say_to_user"] += f" {NOT_THE_BARREL_WORDS}"
+    return json.dumps(body, indent=2)
+
+
+# ---------------------------------------------------------------------------
+# TASK-4871 (epic 5142): sample_result, a run's peak depth, level and speed at places the person named
+# ---------------------------------------------------------------------------
+SAMPLE_RESULT_MAX_POINTS = 100
+
+
+def _result_pairs(value, label: str, minimum: int) -> list[list[float]]:
+    """`value` as WGS84 [lon, lat] pairs, or a ToolError before any request."""
+    if not isinstance(value, list) or len(value) < minimum:
+        raise ToolError(f"{label} must be a list of at least {minimum} [lon, lat] pairs. Nothing was sent.")
+    for position, pair in enumerate(value, start=1):
+        numbers = isinstance(pair, (list, tuple)) and len(pair) == 2
+        if not numbers or any(
+            isinstance(n, bool) or not isinstance(n, (int, float)) or not math.isfinite(n) for n in pair
+        ):
+            raise ToolError(f"{label}[{position}] must be [lon, lat] numbers. Nothing was sent.")
+        if not (-180 <= pair[0] <= 180 and -90 <= pair[1] <= 90):
+            raise ToolError(
+                f"{label}[{position}] is not WGS84: give [longitude, latitude] in degrees. Nothing was sent."
+            )
+    return [[float(lon), float(lat)] for lon, lat in value]
+
+
+def _sample_point_line(point: dict) -> str:
+    who = point.get("name") or f"({point.get('lon')}, {point.get('lat')})"
+    if point.get("message"):
+        return f"{who}: {point['message']}"
+    parts = []
+    if point.get("depth_max_m") is not None:
+        parts.append(f"depth {point['depth_max_m']} m")
+    if point.get("stage_max_m") is not None:
+        parts.append(f"level {point['stage_max_m']} m")
+    if point.get("velocity_max_ms") is not None:
+        parts.append(f"speed {point['velocity_max_ms']} m/s")
+    return f"{who}: {', '.join(parts)}"
+
+
+@_tool("sample_result")
+async def sample_result(
+    run_id: Annotated[int, "The run ID (a complete run)"],
+    points: Annotated[
+        list[list[float]] | None, "Up to 100 [longitude, latitude] pairs in WGS84 (longitude FIRST)"
+    ] = None,
+    names: Annotated[list[str] | None, "Optional place name for each point, in order, echoed back"] = None,
+    line: Annotated[
+        list[list[float]] | None, "Instead of points: [[lon, lat], ...] (2 to 150) to read a profile along"
+    ] = None,
+    samples: Annotated[int | None, "Profile samples along the line (default 50, at most 200)"] = None,
+) -> str:
+    """The run's peak depth, water level and speed at named places, or along a line.
+
+    Reads the published max rasters (what the map shows). Per point: `depth_max_m`, `stage_max_m`,
+    `velocity_max_ms`, `inside_model`, and `message` when there is no result. A line gives `profile`.
+    No time of peak is kept; say so. Relay `say_to_user`. Read-only.
+    """
+    if (points is None) == (line is None):
+        raise ToolError("Give either points or line, not both and not neither. Nothing was sent.")
+    params: dict = {}
+    if points is not None:
+        pairs = _result_pairs(points, "points", 1)
+        if len(pairs) > SAMPLE_RESULT_MAX_POINTS:
+            raise ToolError(
+                f"points holds at most {SAMPLE_RESULT_MAX_POINTS} points (got {len(pairs)}). Nothing was sent."
+            )
+        if names is not None and len(names) != len(pairs):
+            raise ToolError(f"names has {len(names)} entries for {len(pairs)} points. Nothing was sent.")
+        params["points"] = "MULTIPOINT(" + ", ".join(f"({lon!r} {lat!r})" for lon, lat in pairs) + ")"
+    else:
+        pairs = _result_pairs(line, "line", 2)
+        params["line"] = "LINESTRING(" + ", ".join(f"{lon!r} {lat!r}" for lon, lat in pairs) + ")"
+        if samples is not None:
+            params["samples"] = str(int(samples))
+    body, status_code = await client.get_with_status(f"/runs/{run_id}/result-sample/", params=params)
+    code = body.get("error_code") if isinstance(body, dict) else None
+    if status_code == HTTPStatus.NOT_FOUND and code == "NO_RESULT_RASTERS":
+        return json.dumps(
+            {
+                "outcome": "no_result_rasters",
+                "run_id": run_id,
+                "say_to_user": f"Run {run_id} has no published max depth, level or speed, so there is nothing to "
+                "read (it may not have finished).",
+            },
+            indent=2,
+        )
+    if status_code == HTTPStatus.NOT_FOUND:
+        raise HydrataAPIError(f"Run {run_id} was not found, or you cannot read it.", status=status_code, code=code)
+    if status_code >= 400 or not isinstance(body, dict):
+        detail = (body.get("detail") or body.get("error")) if isinstance(body, dict) else None
+        raise HydrataAPIError(str(detail or body)[:300], status=status_code)
+    notes = " ".join(body.get("notes") or [])
+    if points is not None:
+        rows = body.get("points") or []
+        if len(rows) != len(pairs):
+            raise HydrataAPIError(
+                f"The result sampler answered {len(rows)} points for {len(pairs)}; they would not line up with "
+                "your points, so nothing is returned."
+            )
+        for index, row in enumerate(rows):
+            if names:
+                row["name"] = names[index]
+        say = " ".join(_sample_point_line(row) for row in rows)
+    else:
+        profile = body.get("profile") or {}
+        rows = profile.get("samples") or []
+        say = f"Read {len(rows)} samples along {profile.get('length_m')} m"
+        say += f"; deepest {profile['max_depth_m']} m." if profile.get("max_depth_m") is not None else "; no depth."
+        if profile.get("message"):
+            say += f" {profile['message']}"
+    body["say_to_user"] = f"{say} {notes}".strip()
     return json.dumps(body, indent=2)
 
 
