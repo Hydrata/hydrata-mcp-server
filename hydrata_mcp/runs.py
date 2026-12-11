@@ -294,7 +294,7 @@ async def get_run_status(
     emails them when it finishes. If the answer has `token_refresh_pending: true`, your sign-in
     is being refreshed: do not call again at once, follow `next_step`.
 
-    `phase` is never empty: it is `status`, except `preparing_inputs` while a
+    `phase` is never empty: it is `processing_results` once the compute has finished (no eta), else `status`, except `preparing_inputs` while a
     `computing` run has no progress yet (it is downloading its input package
     and building the domain — minutes on a big model; this is NOT a stall).
     Terminal states: complete, error, cancelled. A waiting call returns at once
@@ -375,6 +375,11 @@ def _run_status_line(record: dict) -> str:
             f"{label} is preparing its inputs (downloading the input package and building the "
             f"domain; this takes a few minutes and is not a stall){suffix}."
         )
+    if phase == "processing_results":
+        return (
+            f"{label} has finished computing and is processing its results (turning them into map "
+            f"layers); there is no time estimate for this step{suffix}."
+        )
     pct = record.get("progress_pct")
     if phase == "computing" and isinstance(pct, (int, float)):
         eta = _eta_words(record.get("eta_seconds"))
@@ -401,8 +406,13 @@ def _run_phase(status_record: dict) -> str:
     gmc TASK-2392's 'Preparing inputs…': a computing run with no progress yet is
     still downloading its package. Never empty ('unknown' if the API sends none)."""
     status = status_record.get("status") or "unknown"
-    if status == "computing" and status_record.get("progress_pct") is None:
+    pct = status_record.get("progress_pct")
+    if status == "processing":
+        return "processing_results"
+    if status == "computing" and pct is None:
         return "preparing_inputs"
+    if status == "computing" and isinstance(pct, (int, float)) and not isinstance(pct, bool) and pct >= 100:
+        return "processing_results"  # TASK-5154: the compute is over; results are being turned into layers
     return status
 
 
