@@ -513,8 +513,11 @@ class TestGetRunEdgeFlows:
         assert edge["peak_out_time_s"] == served["peak_out_time_s"]
         assert data["edge_flows_total"]["total_in_m3"] == reply["total_in_m3"] == 6000.0
         assert data["edge_flows_total"]["left_in_model_m3"] == reply["left_in_model_m3"]
-        # the unscaled line reading stays on hydrata's reply; get_run relays the scaled figures only
-        assert "line_read_volume_m3" not in json.dumps(data["edge_flows"])
+        # the unscaled line reading and the factor are relayed beside the scaled figures
+        assert edge["line_read_volume_m3"] == served["line_read_volume_m3"] == 5210.7
+        assert edge["line_read_peak_m3s"] == served["line_read_peak_m3s"] == 23.373
+        assert data["edge_flows_total"]["scale"] == reply["scale"] == 0.8256
+        assert data["edge_flows_total"]["scaled"] is True and data["edge_flows_total"]["frame_spacing_s"] == 30.0
 
     @respx.mock
     async def test_edge_flows_note_says_the_figures_in_words_and_flags_nothing(self, _server):
@@ -525,7 +528,7 @@ class TestGetRunEdgeFlows:
         note = data["edge_flows_note"]
         assert "6,000 m3 went in" in note and "1,698 m3 is left in the model" in note
         assert "(Dirichlet): 4,302 m3 out, peak 19.30 m3/s at 0:02 into the run" in note
-        assert "Flow out through an edge is positive" in note and "scaled by one factor" in note
+        assert "Flow out through an edge is positive" in note and "multiplied by 0.8256" in note
         for flagged in ("warning", "unusual", "implausible", "check ", "suspicious"):
             assert flagged not in note.lower()
         assert not re.search(r"\b[a-z]+_[a-z0-9_]+\b", note), note  # no code identifier reaches the person
@@ -548,6 +551,26 @@ class TestGetRunEdgeFlows:
         respx.get(f"{BASE}/runs/77/edge-flows/").mock(return_value=httpx.Response(200, json=reply))
         data = json.loads(await _server.get_run(run_id=77))
         assert "250 m3 came in through it, already taken off the volume out" in data["edge_flows_note"]
+
+    @respx.mock
+    async def test_edge_flows_a_mass_balance_caveat_in_the_notes_reaches_the_note(self, _server):
+        _mock_complete_run()
+        reply = _edge_flows_body("edge_flows_engine_run.json")
+        reply["notes"] = ["the rainfall could not be read for part of the run", *reply["notes"]]
+        respx.get(f"{BASE}/runs/77/edge-flows/").mock(return_value=httpx.Response(200, json=reply))
+        data = json.loads(await _server.get_run(run_id=77))
+        assert "the rainfall could not be read for part of the run" in data["edge_flows_note"]
+
+    @respx.mock
+    async def test_edge_flows_figures_not_scaled_say_why_and_give_the_raw_reading(self, _server):
+        _mock_complete_run()
+        reply = _edge_flows_body("edge_flows_near_cancel.json")
+        respx.get(f"{BASE}/runs/77/edge-flows/").mock(return_value=httpx.Response(200, json=reply))
+        data = json.loads(await _server.get_run(run_id=77))
+        note = data["edge_flows_note"]
+        assert data["edge_flows_total"]["scale"] == 1.1 and data["edge_flows_total"]["scaled"] is False
+        assert "multiplied by" not in note and "nearly cancel" in note and "would scale them by 1.1" in note
+        assert data["edge_flows"][0]["volume_out_m3"] == data["edge_flows"][0]["line_read_volume_m3"] == 17500.0
 
     @respx.mock
     async def test_edge_flows_no_store_and_a_failed_read_never_fail_get_run(self, _server):

@@ -343,7 +343,7 @@ mcp = FastMCP(
         "and the fix. "
         "FLOW ACROSS A LINE: get_flow_hydrograph(run_id, line) integrates depth times velocity normal to a "
         "drawn line from the run's playback store: relay the peak, its time, the volume, the sign convention "
-        "and the mass-balance line; it is not a gauge reading. The browser's Profile panel has a Flow tab that "
+        "and the mass-balance line; it is not a gauge reading. Open-edge flows (get_run) are tied to the mass balance; a drawn-line reading uses smoothed results and reads high where flow is a few cells wide. The browser's Profile panel has a Flow tab that "
         "draws the same hydrograph for a line the person draws; there is no other results hydrograph screen, so "
         "never promise one, and never promise an output or a screen that no tool here produces. "
         "DEPTHS AT NAMED PLACES: sample_result(run_id, points, names) gives the peak depth, level and speed at each; "

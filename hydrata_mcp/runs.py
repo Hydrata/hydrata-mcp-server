@@ -510,7 +510,8 @@ async def get_run(
     `culverts_note` says so; the rest of the run record is still good.
 
     OPEN EDGES (a complete run): `edge_flows` lists each open edge (`name`, `type`, `volume_out_m3`, `peak_out_m3s`,
-    `peak_out_time_s`), `edge_flows_total` the water in and left. Facts only. Relay `edge_flows_note`.
+    `peak_out_time_s`, and the raw `line_read_*` figures), `edge_flows_total` the water in, left and the factor
+    applied. Facts only. Relay `edge_flows_note`, including how the figures were scaled.
 
     STABILITY (a complete run): `stability` is how the model behaved, graded from the run's own
     records: `class` (`boundary_fed`, `propagating`, `localised_persistent`, `local_transient`,
@@ -660,7 +661,7 @@ async def _run_has_culverts(run_id) -> bool | None:
 EDGE_FLOWS_CLIENT_TIMEOUT_S = 75.0  # hydrata reads the store once (its own 60 s budget), then serves it from its cache
 
 
-def _edge_line(edge: dict) -> str:
+def _edge_line(edge: dict, scaled: bool = False) -> str:
     label = _data(edge.get("name")) or "an open edge"
     out, peak = edge.get("volume_out_m3"), edge.get("peak_out_m3s")
     words = f"{label} ({edge.get('type')}): "
@@ -672,7 +673,10 @@ def _edge_line(edge: dict) -> str:
             words += f" at {_clock(when)} into the run"
     came_in = edge.get("volume_in_m3")
     if isinstance(came_in, (int, float)) and came_in > 0:
-        words += f" ({came_in:,.0f} m3 came in through it, already taken off the volume out)"
+        words += f" ({came_in:,.0f} m3 came in through it, already taken off the volume out; that is the raw reading)"
+    raw_v, raw_p = edge.get("line_read_volume_m3"), edge.get("line_read_peak_m3s")
+    if scaled and isinstance(raw_v, (int, float)) and isinstance(raw_p, (int, float)):
+        return words + f". Raw line reading before the factor: {raw_v:,.0f} m3, peak {raw_p:.2f} m3/s."
     return words + "."
 
 
@@ -700,6 +704,8 @@ async def _edge_flows_summary(run_id) -> dict:
             "volume_in_m3": e.get("volume_in_m3"),
             "peak_out_m3s": e.get("peak_out_m3s"),
             "peak_out_time_s": e.get("peak_out_time_s"),
+            "line_read_volume_m3": e.get("line_read_volume_m3"),
+            "line_read_peak_m3s": e.get("line_read_peak_m3s"),
         }
         for e in body["edges"]
         if isinstance(e, dict)
@@ -708,6 +714,8 @@ async def _edge_flows_summary(run_id) -> dict:
         k: body.get(k)
         for k in ("total_in_m3", "rain_in_m3", "inflow_in_m3", "left_in_model_m3", "out_by_difference_m3")
     }
+    scale, scaled = body.get("scale"), body.get("scaled") is True
+    total.update({"scale": scale, "scaled": scaled, "frame_spacing_s": body.get("frame_spacing_s")})
     if not edges:
         return {"edge_flows": [], "edge_flows_total": total, "edge_flows_note": str(body.get("basis") or "")}
     went_in = total.get("total_in_m3")
@@ -719,8 +727,19 @@ async def _edge_flows_summary(run_id) -> dict:
     left = total.get("left_in_model_m3")
     if isinstance(left, (int, float)):
         head += f"; {left:,.0f} m3 is left in the model at the end"
-    note = f"Flow out of each open edge of run {run_id}: {head}. " + " ".join(_edge_line(e) for e in edges)
+    note = f"Flow out of each open edge of run {run_id}: {head}. "
+    out = total.get("out_by_difference_m3")
+    if scaled and isinstance(scale, (int, float)) and isinstance(out, (int, float)):
+        note += (
+            f"Every edge figure was multiplied by {scale:g} so that the edges add up to the {out:,.0f} m3 that left "
+            "the model on the water balance (rain + inflow minus the water left); the raw reading across each edge "
+            "is given beside it. "
+        )
+    note += " ".join(_edge_line(e, scaled) for e in edges)
     note += f" {body.get('sign_convention') or ''} {body.get('basis') or ''}"
+    caveats = [str(n) for n in (body.get("notes") or []) if n]
+    if caveats:
+        note += " " + " ".join(caveats)
     return {"edge_flows": edges, "edge_flows_total": total, "edge_flows_note": note.strip()}
 
 

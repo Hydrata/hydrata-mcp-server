@@ -177,7 +177,8 @@ def test_instructions_v2_negative_control_the_duration_patterns_have_teeth():
 # to one 210-char rule, kept because it is a spend and person-only rule: say the event count before request_hydrograph_run, and
 # only a person accepts a value, chooses the rainfall table, switches Mean or Median, or attaches a design storm.
 # TASK-4871 (12-12-26): raised 12846 -> 13023 (+177): one sentence naming sample_result in the results step (an AC of 4871).
-INSTRUCTIONS_LENGTH_CAP = 13023
+# TASK-5152 (12-12-26): raised 13023 -> 13169 (+146): one sentence naming where open-edge flows come from and why a drawn-line reading reads high.
+INSTRUCTIONS_LENGTH_CAP = 13169
 SAFETY_RULES_FIRST_CHARS = 2000
 
 
