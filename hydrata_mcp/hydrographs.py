@@ -6,6 +6,9 @@ propose_hydrograph_value  - POST sub-catchments/<id>/hydrograph-proposals/: {key
                             accepts it in Hydrata. There is NO accept, revert or reject tool for an agent (D16); accepting
                             several proposals at once (bulk accept) is a person's act on the Hydrographs step.
 list_hydrograph_runs      - GET  hms-runs/?network=<id>: the run history, newest first.
+propose_inflow_link       - POST inflow-links/ (TASK-5149): link a network point, by its name, to an Inflow location; returns the four
+                            checks. A proposal only: a person accepts it on the map.
+get_hydrograph_series     - GET  hms-runs/<id>/series/ (TASK-5149): one point's series of one event, values only, under 20 KB.
 get_hydrograph_run        - GET  hms-runs/<id>/: status, Draft and unaccepted values, the results or the ensemble summary, the
                             engine line.
 preview_hydrograph_run    - POST hms-runs/preview/: the event count and formula, no cost, nothing stored.
@@ -26,7 +29,8 @@ from typing import Annotated, Any
 
 from fastmcp.exceptions import ToolError
 
-from ._common import _data, _tool, client
+from ._common import _data, _envelope_text, _tool, client
+from ._helpers import _project_base_map, _ui_url
 from .catchment_network import _refused
 from .flow_estimates import round_half_up
 
@@ -46,6 +50,15 @@ TIMES_RULE = "Times are UTC with their offset: show the person local time with t
 EXPORT_NOTE = (
     "The full series stay in Hydrata: the run's exports (hydrograph-csv, network-csv, settings-csv, network-gpkg, "
     "model-zip) are a person's download."
+)
+SERIES_MAX_BYTES = 20_000  # TASK-5149: one reply of get_hydrograph_series stays under 20 KB
+MAP_ROUTE = (
+    "On the map: Hydrology, the line's Apply step, Use as ANUGA inflow. Add inflow pairs a point of the network with an "
+    "Inflow location; a person accepts it there."
+)
+INFLOW_RULE = (
+    "An agent proposes an inflow link and a person accepts it on the map (Hydrology, the line's Apply step, Use as ANUGA "
+    "inflow). You cannot accept, change or remove one. Never copy a series by hand: the platform writes it from the run."
 )
 MAX_EVENTS_SHOWN = 200
 LOCATIONS_SAID = 5
@@ -121,6 +134,10 @@ def refusal_text(body, status, what, *, accept_rule=False):
     if isinstance(reply.get("params"), dict) and reply["params"]:
         result["params"] = reply["params"]
     result["say_to_user"] = say
+    if reply.get("code") == "temporal_patterns_missing":  # TASK-5107: the way out exists now
+        result["next_step"] = (
+            "fetch_design_data, then read design_data in get_design_criteria. The engineer acknowledges the record."
+        )
     if accept_rule:
         result["rule"] = ACCEPT_RULE
     return json.dumps(result, indent=2)
@@ -136,6 +153,17 @@ def _rain(aep_pcts, durations_min, arf):
 # ---------------------------------------------------------------------------
 # Settings and proposals
 # ---------------------------------------------------------------------------
+def _choices_say(choices) -> str:
+    """The three engineer's choices (land cover, Tc formula, losses): which no one has made, and the rule (TASK-5146, D5)."""
+    open_ = [k for k, c in (choices or {}).items() if isinstance(c, dict) and not c.get("chosen")]
+    if not open_:
+        return "Land cover, Tc formula and losses are chosen."
+    return (
+        f"Not chosen by the engineer: {', '.join(open_)}. Never pick one for them: propose with a basis "
+        "(propose_hydrograph_value) from `choices`; the engineer chooses in Hydrata."
+    )
+
+
 @_tool("get_hydrograph_settings")
 async def get_hydrograph_settings(
     project_id: Annotated[int, "The project ID"],
@@ -160,7 +188,7 @@ async def get_hydrograph_settings(
         f"{_plural(len(reaches), 'reach', 'reaches')} and {_plural(len(diversions), 'diversion')}; {len(accepted)} accepted, "
         f"{len(unaccepted)} not accepted, {_plural(len(open_proposals), 'open proposal')}. Show each value with its unit "
         "and source. Values start Not accepted and only a person accepts them, in Hydrata; a run made from values not "
-        "accepted is a Draft."
+        "accepted is a Draft. " + _choices_say(doc.get("choices"))
     )
     return json.dumps(
         {
@@ -177,6 +205,7 @@ async def get_hydrograph_settings(
             "open_proposals": open_proposals,
             "used_by_a_run": doc.get("used_by_a_run"),
             "land_use": doc.get("land_use"),
+            "choices": doc.get("choices"),
             "rule": ACCEPT_RULE,
             "say_to_user": say,
         },
@@ -190,21 +219,23 @@ async def propose_hydrograph_value(
     sub_catchments_id: Annotated[int, "The set's `sub_catchments_id`"],
     key: Annotated[
         str,
-        "As get_hydrograph_settings names it: `transform`, `loss_method`, `reach_speed_m_s`, `snyder`, `reach:R<node>` "
-        "or `diversion:D<node>`",
+        "As get_hydrograph_settings names it: `transform`, `loss_method`, `reach_speed_m_s`, `snyder`, `reach:R<node>`, "
+        "`diversion:D<node>`, or an engineer's choice: `land_cover_source`, `tc_formula`, `losses`",
     ],
     value: Annotated[
         str | float | dict[str, str | float | list[list[float]] | None],
         "A method name for `transform` or `loss_method`; m/s for `reach_speed_m_s`; else an object of the fields to set, "
         'e.g. {"speed": 2.0}. A diversion table is [inflow, diverted] pairs in m3/s: {"kind": "table", "table": '
-        "[[0, 0], [10, 5]]}. A reach's lag_min comes from its length and speed: propose those.",
+        "[[0, 0], [10, 5]]}. A reach's lag_min comes from its length and speed: propose those. `land_cover_source` takes a "
+        'source key, `tc_formula` a formula, `losses` {"initial_loss_mm", "continuing_loss_mm_h"}; options are in `choices`.',
     ],
     basis: Annotated[str, "REQUIRED, 1 to 300 characters: the measurement, source or reasoning a person can check"],
     version: Annotated[int | None, "Default: the draft, else the latest confirmed"] = None,
 ) -> str:
     """Propose one hydrograph setting with its basis. It changes nothing: a person must accept it in Hydrata;
     you cannot accept, revert, reject or edit a value, and no tool does. A newer proposal for the same key replaces your open one.
-    Tell the person it is waiting and what it would change (the reply gives before and after).
+    Tell the person it is waiting and what it would change (the reply gives before and after). The land-cover source, Tc
+    formula and losses are the engineer's choice: propose one only from `choices`, with a basis; never assume one.
     """
     reason = basis.strip() if isinstance(basis, str) else ""
     if not reason or len(reason) > 300:
@@ -219,6 +250,8 @@ async def propose_hydrograph_value(
     if status >= 400:
         return refusal_text(body, status, "the proposal", accept_rule=True)
     proposal = body if isinstance(body, dict) else {}
+    name = proposal.get("element_name")  # a reach or diversion by its name; the key (reach:R12) stays hidden (D15)
+    target = f"{str(key).partition(':')[0]} {_data(str(name))}" if name and ":" in str(key) else _data(str(key))
     result = {
         "outcome": "proposed",
         "status": "waiting",
@@ -226,7 +259,7 @@ async def propose_hydrograph_value(
         "proposal": proposal,
         "rule": ACCEPT_RULE,
         "say_to_user": (
-            f"Proposed {_data(str(key))} = {json.dumps(proposal.get('value', value))} (it was "
+            f"Proposed {target} = {json.dumps(proposal.get('value', value))} (it was "
             f"{json.dumps(proposal.get('from'))}). It is waiting: A person must accept it in Hydrata, on the Hydrographs step. "
             "Nothing has changed yet."
         ),
@@ -328,6 +361,7 @@ def _results(results: dict | None) -> dict | None:
             "storm_count": len(ens.get("storms") or []),  # machine key: the number of events in the run
             "design": {
                 loc: {
+                    "name": d.get("name"),
                     "peak": (d.get("series") or {}).get("peak"),
                     "units": (d.get("series") or {}).get("units"),
                     "time_of_peak": (d.get("series") or {}).get("time_of_peak"),
@@ -342,11 +376,16 @@ def _results(results: dict | None) -> dict | None:
     return out
 
 
-def _edge_sentence(edge: dict) -> str:
+def _named(loc: str, ens: dict) -> str:
+    """The name of a location for a person (the key `J12` stays the machine key); the key where the run holds no name."""
+    return str(((ens.get("design") or {}).get(loc) or {}).get("name") or loc)
+
+
+def _edge_sentence(edge: dict, ens: dict) -> str:
     """'J1 at 60 min (the shortest of the durations run: 60, 120 min)': from the real {location, duration_min, edge, durations_run}."""
     side = "shortest" if edge.get("edge") == "first" else "longest"
     run = ", ".join(str(d) for d in edge.get("durations_run") or [])
-    return f"{edge.get('location')} at {edge.get('duration_min')} min (the {side} of the durations run: {run} min)"
+    return f"{_named(edge.get('location'), ens)} at {edge.get('duration_min')} min (the {side} of the durations run: {run} min)"
 
 
 def _say_results(run: dict, view: dict) -> str:
@@ -356,7 +395,7 @@ def _say_results(run: dict, view: dict) -> str:
         critical = ens.get("critical") or {}
         names = _outlet_first(critical)
         shown = [
-            f"{loc} {critical[loc].get('duration_min')} min {_m3s(critical[loc].get('statistic'))} m3/s "
+            f"{_named(loc, ens)} {critical[loc].get('duration_min')} min {_m3s(critical[loc].get('statistic'))} m3/s "
             f"(design pattern {critical[loc].get('design_pattern')})"
             for loc in names[:LOCATIONS_SAID]
         ]
@@ -369,7 +408,7 @@ def _say_results(run: dict, view: dict) -> str:
         if edges:
             text += (
                 " Edge-critical (the critical duration is the shortest or longest run, so a wider range may find a worse "
-                f"one): {'; '.join(_edge_sentence(e) for e in edges)}."
+                f"one): {'; '.join(_edge_sentence(e, ens) for e in edges)}."
             )
         if ens.get("excluded_durations"):
             text += (
@@ -381,7 +420,7 @@ def _say_results(run: dict, view: dict) -> str:
         return ""
     kinds = {loc: p.get("kind") for loc, p in points.items() if isinstance(p, dict)}
     shown = [
-        f"{loc} {_data(str(points[loc].get('name'))) + ' ' if points[loc].get('name') else ''}"
+        f"{_data(str(points[loc].get('name'))) if points[loc].get('name') else loc} "
         f"{_m3s(points[loc].get('peak'))} m3/s at {points[loc].get('time_of_peak')}"
         for loc in _outlet_first(points, kinds)[:LOCATIONS_SAID]
     ]
@@ -430,6 +469,11 @@ def _run_view(run: dict) -> dict:
     if view["out_of_date"]:
         say += " Out of date: the settings changed since this run."
     say += f" Engine: {view['engine']['line']}. {TIMES_RULE}"
+    if view["status"] == "succeeded":
+        view["map_route"] = MAP_ROUTE
+        say += (
+            " To feed a flood model: propose_inflow_link (a person accepts it on the map); a Draft run cannot feed one."
+        )
     view["say_to_user"] = say
     view["export_note"] = EXPORT_NOTE
     return view
@@ -446,7 +490,162 @@ async def get_hydrograph_run(
     location, duration and statistic. Only a person switches Mean or Median, in Hydrata. Read-only.
     """
     doc = await client.get(_runs(project_id, f"{run_id}/"))
-    return json.dumps(_run_view(doc if isinstance(doc, dict) else {}), indent=2)
+    view = _run_view(doc if isinstance(doc, dict) else {})
+    if view.get("map_route"):
+        try:
+            view["ui_url"] = _ui_url(await _project_base_map(project_id), panel="hydrology")
+        except Exception:  # a link is a courtesy: the run is read
+            view["ui_url"] = None
+    return json.dumps(view, indent=2)
+
+
+# ---------------------------------------------------------------------------
+# Runs to a flood model: propose an inflow, read one series (TASK-5149)
+# ---------------------------------------------------------------------------
+def _check_view(check: dict) -> dict:
+    return {k: check.get(k) for k in ("id", "status", "state", "reason", "code", "detail") if check.get(k) is not None}
+
+
+def _closing_zero_sentence(found) -> str:
+    """The API's own sentence about the closing 0 row (D5, D18: a fact, said to the person), or ''."""
+    sentence = (found or {}).get("sentence") if isinstance(found, dict) else None
+    return f" {_data(str(sentence))}" if sentence else ""
+
+
+@_tool("propose_inflow_link")
+async def propose_inflow_link(
+    project_id: Annotated[int, "The project ID (Contributor rights or above)"],
+    sub_catchments_id: Annotated[int, "The set's `sub_catchments_id`"],
+    point: Annotated[
+        str, "The network point by its name as the run names it (e.g. CH0+100-03A-J), from get_hydrograph_run"
+    ],
+    inflow_id: Annotated[int | None, "The Inflow layer id; omit with feature_id to list the Inflow locations"] = None,
+    feature_id: Annotated[str | None, "The Inflow location's feature id"] = None,
+    scenario_id: Annotated[int | None, "The scenario whose event the four checks are read for"] = None,
+) -> str:
+    """Propose that a network point feeds an Inflow location of the flood model: it returns the four checks (time base, run
+    length, counted twice, draft). It changes nothing: a person accepts it on the map. A Draft run is refused. Without
+    inflow_id and feature_id it lists the Inflow locations. Nothing is copied by hand.
+    """
+    if inflow_id is None or not feature_id:
+        doc = await client.get(f"/projects/{project_id}/inflow-locations/")
+        places = (doc if isinstance(doc, dict) else {}).get("locations") or []
+        return json.dumps(
+            {
+                "outcome": "choose_a_location",
+                "locations": places,
+                "say_to_user": (
+                    f"{_plural(len(places), 'Inflow location')}. Say which one the point feeds: send inflow_id and feature_id. "
+                    "Nothing has been proposed."
+                ),
+            },
+            indent=2,
+        )
+    payload: dict[str, Any] = {
+        "network": sub_catchments_id,
+        "point": point,
+        "inflow": inflow_id,
+        "feature_id": feature_id,
+    }
+    if scenario_id is not None:
+        payload["scenario"] = scenario_id
+    body, status = await _send(f"/projects/{project_id}/inflow-links/", payload)
+    if status >= 400:
+        return refusal_text(body, status, "the inflow link")
+    doc = body if isinstance(body, dict) else {}
+    checks = [_check_view(c) for c in doc.get("checks") or [] if isinstance(c, dict)]
+    flagged = [c for c in checks if c.get("status") in ("warn", "refused")]
+    name = _data(str(doc.get("point_name") or point))
+    say = (
+        f"Proposed: {name} feeds {_data(str(doc.get('location_name') or feature_id))}. It is waiting: a person must accept it on the map "
+        f"(Hydrology, the line's Apply step, Use as ANUGA inflow). Nothing feeds the model yet. "
+        f"{'Say these to the person: ' + ' '.join(_data(str(c.get('detail'))) for c in flagged) if flagged else 'The checks found nothing to say.'}"
+    )
+    if (doc.get("series") or {}).get("unavailable"):
+        say += " No checks of a series yet: " + _data(str(doc["series"]["unavailable"].get("detail")))
+    say += _closing_zero_sentence((doc.get("series") or {}).get("closing_zero"))
+    result = {
+        "outcome": "proposed",
+        "status": "waiting",
+        "http_status": status,
+        "link": {
+            k: doc.get(k)
+            for k in ("id", "point", "point_name", "point_kind", "inflow", "feature_id", "location_name", "accepted")
+        },
+        "scenario": doc.get("scenario"),
+        "series": doc.get("series"),
+        "checks": checks,
+        "map_route": MAP_ROUTE,
+        "rule": INFLOW_RULE,
+    }
+    try:
+        result["ui_url"] = _ui_url(await _project_base_map(project_id), panel="hydrology")
+    except Exception:
+        result["ui_url"] = None
+    result["say_to_user"] = say
+    return json.dumps(result, indent=2)
+
+
+def _series_reply(head: dict, values: list, start: int, count: int, say: str) -> tuple[str, int | None]:
+    """The reply with ``count`` values from ``start``, as the wire carries it (enveloped and indented), and the offset the next call starts at."""
+    end = start + count
+    next_offset = end if end < len(values) else None
+    tail = (
+        f" Showing {count} of {len(values)}: call again with offset={next_offset}." if next_offset is not None else ""
+    )
+    reply = {
+        **head,
+        "offset": start,
+        "returned": count,
+        "next_offset": next_offset,
+        "values": values[start:end],
+        "say_to_user": say + tail,
+    }
+    return _envelope_text(json.dumps(reply, separators=(",", ":"))), next_offset
+
+
+def _fit_series(head: dict, values: list, start: int, say: str) -> str:
+    """The most values from ``start`` whose whole reply stays under SERIES_MAX_BYTES (binary search on the rendered size)."""
+    low, high = 1 if start < len(values) else 0, len(values) - start
+    best = low
+    while low <= high:
+        mid = (low + high) // 2
+        if len(_series_reply(head, values, start, mid, say)[0].encode()) <= SERIES_MAX_BYTES:
+            best, low = mid, mid + 1
+        else:
+            high = mid - 1
+    return _series_reply(head, values, start, best, say)[0]
+
+
+@_tool("get_hydrograph_series")
+async def get_hydrograph_series(
+    project_id: Annotated[int, "The project ID"],
+    run_id: Annotated[int, "The run's `id`"],
+    point: Annotated[str, "The point's name as the run names it (e.g. CH0+100-03A-J)"],
+    duration_min: Annotated[int, "The event's duration in minutes"],
+    pattern: Annotated[int | None, "The event's pattern number; default the design pattern"] = None,
+    offset: Annotated[int, "First value to return, when a series needs more than one reply"] = 0,
+) -> str:
+    """Read one point's hydrograph series of one event: m3/s values from start_utc every step_s seconds, under 20 KB. Read-only.
+    To feed a flood model use propose_inflow_link; never retype the values.
+    """
+    params: dict[str, Any] = {"point": point, "duration": duration_min}
+    if pattern is not None:
+        params["pattern"] = pattern
+    doc = await client.get(_runs(project_id, f"{run_id}/series/"), params=params)
+    doc = doc if isinstance(doc, dict) else {}
+    values = [v for v in doc.get("values") or []]
+    start = max(0, int(offset))
+    head = {k: v for k, v in doc.items() if k != "values"}
+    say = (
+        f"{_data(str(doc.get('point_name') or point))}, {doc.get('duration_min')} min, pattern {doc.get('pattern')}"
+        f"{' (the design pattern)' if doc.get('is_design') else ''}: {len(values)} values every {doc.get('step_s')} s from "
+        f"{doc.get('start_utc')}, peak {doc.get('peak')} m3/s. {TIMES_RULE}"
+    )
+    say += _closing_zero_sentence(doc.get("closing_zero"))
+    if doc.get("draft"):
+        say += " Draft run: it cannot feed an inflow until what makes it Draft is cleared (draft_reasons)."
+    return _fit_series(head, values, start, say)
 
 
 # ---------------------------------------------------------------------------
@@ -464,9 +663,33 @@ def _formula(doc: dict) -> str | None:
     )
 
 
+READINESS_KEEP = (
+    "order",
+    "key",
+    "state",
+    "blocks_run",
+    "who",
+    "where",
+    "say",
+    "unaccepted_count",
+    "acknowledged",
+    "missing",
+)
+
+
+def _readiness_view(doc: dict) -> dict:
+    """The preview's list of what is missing, in the order a person clears it (the API's own order), trimmed to what is said."""
+    found = doc.get("readiness") or {}
+    items = [{k: i[k] for k in READINESS_KEEP if k in i} for i in found.get("items") or [] if isinstance(i, dict)]
+    return {"ready": found.get("ready"), "draft_if_run": found.get("draft_if_run"), "readiness": items}
+
+
 def _preview_view(doc: dict) -> dict:
     events = doc.get("storms") or []
     return {
+        **_readiness_view(doc),
+        "counted": doc.get("counted", True),
+        "why_not_counted": doc.get("why_not_counted"),
         "event_count": doc.get("run_count"),
         "run_count": doc.get("run_count"),  # machine key of the API: the number of events
         "formula": _formula(doc),
@@ -484,9 +707,20 @@ def _preview_view(doc: dict) -> dict:
 
 
 def _say_preview(view: dict) -> str:
+    items = view.get("readiness") or []
+    open_items = [i for i in items if i.get("state") == "open"]
+    first = next((i for i in open_items if i.get("blocks_run")), None) or (open_items[0] if open_items else None)
+    todo = ""
+    if first:
+        order = "; ".join("{}. {} ({}, {})".format(i["order"], i["key"], i["who"], i["where"]) for i in open_items)
+        todo = f" Still open, in the order to clear them: {order}. First: {first['say']}"
+    draft = " A run made now would be a Draft until the open items are cleared." if view.get("draft_if_run") else ""
+    if view.get("counted") is False:
+        why = (view.get("why_not_counted") or {}).get("detail") or "The rain cannot be worked out yet."
+        return f"No events counted: {why}{todo} A request is refused only for the items marked blocks_run.{draft}"
     return (
         f"{_plural(view['event_count'] or 0, 'event')} ({view['formula'] or 'one event'}), at no cost: nothing is stored or "
-        f"started. {NO_SCENARIOS} Say the count to the person before asking for the run."
+        f"started. {NO_SCENARIOS} Say the count to the person before asking for the run.{todo}{draft}"
     )
 
 
@@ -500,15 +734,23 @@ async def preview_hydrograph_run(
         "Opt-in areal reduction factors {duration_min: factor, above 0 and at most 1}; leave out for none. Pass only with "
         "the person's say-so and state the factors",
     ] = None,
+    sub_catchments_id: Annotated[int | None, "The set to check (default: the newest)"] = None,
+    version: Annotated[int | None, "Version (default: draft, else latest confirmed)"] = None,
 ) -> str:
     """Preview a hydrograph run: how many events it would run (AEPs x durations x patterns), at no cost; nothing is
-    stored or started. Say the count to the person before request_hydrograph_run. Read-only.
+    stored or started. Say the count to the person before request_hydrograph_run. Also lists what is still missing
+    (`readiness`, in order); a run is refused only for items that block. Read-only.
     The rain is the project's design rainfall: the IDF table a person chose, spread in Australia by the ten ARR 2019
     patterns (an ensemble), elsewhere by one pattern. ARF is opt-in (`arf`). Losses: IL/CL in Australia, curve number
     elsewhere; no pre-burst, no baseflow. No flood scenarios use these hydrographs yet.
     """
 
-    body, status = await _send(_runs(project_id, "preview/"), {"rain": _rain(aep_pcts, durations_min, arf)})
+    payload: dict[str, Any] = {"rain": _rain(aep_pcts, durations_min, arf)}
+    if sub_catchments_id is not None:
+        payload["network"] = sub_catchments_id
+    if version is not None:
+        payload["version"] = version
+    body, status = await _send(_runs(project_id, "preview/"), payload)
     if status >= 400:
         return refusal_text(body, status, "the preview")
     view = _preview_view(body if isinstance(body, dict) else {})
@@ -535,7 +777,7 @@ async def request_hydrograph_run(
     """
 
     rain = _rain([aep_pct], durations_min, arf)
-    shown, status = await _send(_runs(project_id, "preview/"), {"rain": rain})
+    shown, status = await _send(_runs(project_id, "preview/"), {"rain": rain, "network": sub_catchments_id})
     if status >= 400:
         return refusal_text(shown, status, "the run")
     preview = _preview_view(shown if isinstance(shown, dict) else {})

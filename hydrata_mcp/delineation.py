@@ -1463,7 +1463,7 @@ async def propose_drainage_correction(
     ],
     reason: Annotated[
         str,
-        "One or two sentences the person reads before accepting: what you saw (for example the warning's sentence) and "
+        "One or two sentences, 1 to 200 characters, the person reads before accepting: what you saw (for example the warning's sentence) and "
         "why this fixes it.",
     ],
     line: Annotated[

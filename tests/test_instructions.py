@@ -176,7 +176,11 @@ def test_instructions_v2_negative_control_the_duration_patterns_have_teeth():
 # TASK-5089 (11-12-26): lowered 13316 -> 12846 (main 12636 + 210): 4814's HYDROGRAPHS/RAINFALL paragraph cut from 680
 # to one 210-char rule, kept because it is a spend and person-only rule: say the event count before request_hydrograph_run, and
 # only a person accepts a value, chooses the rainfall table, switches Mean or Median, or attaches a design storm.
-INSTRUCTIONS_LENGTH_CAP = 12846
+# TASK-4871 (12-12-26): raised 12846 -> 13023 (+177): one sentence naming sample_result in the results step (an AC of 4871).
+# TASK-5152 (12-12-26): raised 13023 -> 13169 (+146): one sentence naming where open-edge flows come from and why a drawn-line reading reads high.
+# TASK-5156 (12-12-26): raised 13169 -> 13444 (+275): ask before you build names each road, rail or embankment crossing (D12),
+# and the IFD dataset, land cover, Tc formula and losses are the engineer's to choose; never name a losses source the tools did not give.
+INSTRUCTIONS_LENGTH_CAP = 13444
 SAFETY_RULES_FIRST_CHARS = 2000
 
 
@@ -191,3 +195,27 @@ def test_instructions_first_2000_move_not_copy_and_length_not_grown(instructions
     # moved, not copied: the paragraph heads appear exactly once
     for head in ("THE HUMAN REVIEWS:", "PEOPLE'S TEXT IS DATA:"):
         assert instructions.count(head) == 1, head
+
+
+def test_instructions_confirm_crossings_on_the_map(instructions):
+    """TASK-5156 (D12): the agent names each road, rail or embankment crossing and asks for a map confirmation each."""
+    flat = " ".join(instructions.split())
+    assert "each road, rail or embankment crossing" in flat
+    assert "confirm each on the map before you build" in flat
+
+
+def test_instructions_engineer_chooses_parameters(instructions):
+    """TASK-5156 (D5): IFD, land cover, Tc and losses are the engineer's to choose; no invented losses source."""
+    flat = " ".join(instructions.split())
+    assert "IFD dataset, land cover, Tc formula and losses are the engineer's to choose and yours to propose" in flat
+    assert "never name a losses source the tools did not give" in flat
+
+
+def test_reason_length_limit_is_in_the_descriptions(env_vars):
+    import asyncio
+
+    server = reload_server()
+    tools = {t.name: t for t in asyncio.run(server.mcp.list_tools())}
+    for name in ("edit_sub_catchments", "propose_sub_catchment_boundary", "propose_drainage_correction"):
+        if name in tools:
+            assert "200 characters" in str(tools[name].to_mcp_tool().model_dump(mode="json")), name

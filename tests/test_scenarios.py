@@ -574,7 +574,7 @@ class TestBuildScenarioTool:
         assert "confirm" in props and "rebuild" in props and "timeout_seconds" in props
         assert (
             len(tools)
-            == 75  # +TASK-4849 six hydrograph tools, +TASK-4031 four rainfall tools; +TASK-4898/4899 four whole-catchment tools (epic 4882); +TASK-4756 get_flow_estimates
+            == 79  # +TASK-4871 sample_result; +TASK-5107 fetch_design_data; +TASK-4849 six hydrograph tools, +TASK-4031 four rainfall tools; +TASK-4898/4899 four whole-catchment tools (epic 4882); +TASK-4756 get_flow_estimates
         )  # +TASK-4666 dismiss_warning; +TASK-4592 list_open_items; +TASK-4489 get_stream_corridor; +TASK-4487 propose_culvert_openings; +TASK-4486 create/get/edit_sub_catchments + propose_sub_catchment_boundary; +TASK-4469 adopt_catchments; +TASK-4467 propose_drainage_correction; +TASK-4404 delineate_catchments + get_delineation + use_catchments_as_boundary; +TASK-4338 merge_terrains + get_terrain_merge; +TASK-4337 set_levels_datum; +TASK-4336 convert_terrain_datum; +TASK-4032 get_flow_hydrograph; +TASK-4104 update_scenario + clone_scenario; +TASK-4107 read_input_layer; +TASK-3964 suggest_capability; +TASK-4059 list_terrain_sources + create_terrain_from_source; +TASK-4058 request_input_upload; the module docstring's count (+ TASK-4052 write_input_layer, TASK-4056 update/delete_time_series, TASK-4057 describe_input_kinds)
 
 

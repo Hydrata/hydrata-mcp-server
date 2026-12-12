@@ -171,3 +171,24 @@ class TestStartTellsHowToHear:
         data = json.loads(await _server.start_simulation(scenario_id=5))
         say = data["say_to_user"]
         assert "can't watch it after this reply" in say and "Hydrata will email you" in say
+
+
+class TestProcessingResults:
+    """TASK-5154: a finished compute is 'processing results', never 'computing ... time left'."""
+
+    @respx.mock
+    @pytest.mark.parametrize("status,pct,eta", [("computing", 100.0, 45), ("processing", 100.0, 30)])
+    async def test_processing_results_phase_has_no_countdown(self, _server, status, pct, eta):
+        respx.get(f"{BASE}/runs/9/status/").mock(return_value=_status(status=status, progress_pct=pct, eta_seconds=eta))
+        data = json.loads(await _server.get_run_status(run_id=9))
+        assert data["phase"] == "processing_results"
+        line = data["say_to_user"]
+        assert "processing its results" in line
+        assert "left" not in line and "under a minute" not in line and "100%" not in line
+
+    @respx.mock
+    async def test_processing_results_not_claimed_before_the_compute_ends(self, _server):
+        respx.get(f"{BASE}/runs/9/status/").mock(return_value=_status(progress_pct=99.0, eta_seconds=60))
+        data = json.loads(await _server.get_run_status(run_id=9))
+        assert data["phase"] == "computing"
+        assert "99%" in data["say_to_user"]

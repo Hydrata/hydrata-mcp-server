@@ -29,7 +29,7 @@ async def test_suggest_capability_is_tool_36_with_read_only_annotations(_server)
     tools = await _server.mcp.list_tools()
     assert (
         len(tools)
-        == 75  # +TASK-4849 six hydrograph tools, +TASK-4031 four rainfall tools; +TASK-4898/4899 four whole-catchment tools (epic 4882); +TASK-4756 get_flow_estimates
+        == 79  # +TASK-4871 sample_result; +TASK-5107 fetch_design_data; +TASK-4849 six hydrograph tools, +TASK-4031 four rainfall tools; +TASK-4898/4899 four whole-catchment tools (epic 4882); +TASK-4756 get_flow_estimates
     )  # +TASK-4666 dismiss_warning; +TASK-4592 list_open_items; +TASK-4489 get_stream_corridor; +TASK-4487 propose_culvert_openings; +TASK-4486 the four sub-catchment tools
     (tool,) = [t for t in tools if t.name == "suggest_capability"]
     annotations = tool.to_mcp_tool().annotations

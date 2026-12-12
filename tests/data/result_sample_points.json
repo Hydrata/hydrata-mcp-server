@@ -1,0 +1,41 @@
+{
+ "run_id": 89,
+ "crs": "EPSG:4326",
+ "time_of_peak": null,
+ "units": {
+  "depth_max_m": "m",
+  "stage_max_m": "m (same datum as the terrain)",
+  "velocity_max_ms": "m/s"
+ },
+ "points": [
+  {
+   "lon": 149.2492184697536,
+   "lat": -37.02512470008873,
+   "depth_max_m": 0.7,
+   "stage_max_m": 50.7,
+   "velocity_max_ms": 0.52,
+   "inside_model": true
+  },
+  {
+   "lon": 10.0,
+   "lat": 10.0,
+   "depth_max_m": null,
+   "stage_max_m": null,
+   "velocity_max_ms": null,
+   "inside_model": false,
+   "message": "This point is outside the model area, so the run has no result here."
+  },
+  {
+   "lon": 149.2487744228421,
+   "lat": -37.02531336923158,
+   "depth_max_m": null,
+   "stage_max_m": null,
+   "velocity_max_ms": null,
+   "inside_model": true,
+   "message": "No depth was recorded at this point: the ground stayed dry in the run, or the point is outside the modelled mesh."
+  }
+ ],
+ "notes": [
+  "The time of peak is not kept: the run publishes no time-of-peak raster, so none is given."
+ ]
+}

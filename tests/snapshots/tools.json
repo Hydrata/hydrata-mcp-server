@@ -1381,7 +1381,7 @@
             }
           ],
           "default": null,
-          "description": "For make_link: the note's id (get_sub_catchments, a sub-catchment's notes)"
+          "description": "For make_link: the note's id (get_sub_catchments detail_of, a sub-catchment's notes)"
         },
         "preview": {
           "default": true,
@@ -1394,7 +1394,7 @@
         },
         "reason": {
           "default": "",
-          "description": "For make_link: one or two sentences the person reads before accepting (what you saw, and why).",
+          "description": "For make_link: one or two sentences, 1 to 200 characters, the person reads before accepting (what you saw, and why).",
           "type": "string"
         },
         "seq": {
@@ -1521,6 +1521,31 @@
       "idempotentHint": false,
       "openWorldHint": false,
       "readOnlyHint": false,
+      "title": "Fetch the ARR Data Hub record for a project"
+    },
+    "description": "Fetch the ARR Data Hub record (temporal patterns, storm losses, ARF) for an Australian project, at the centre of its\nconfirmed sub-catchments. Runs in the background: read `design_data` in get_design_criteria soon after. Each call is a\nProject History entry and a new record. Only the engineer acknowledges it, on the Design rainfall panel.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "description": "The project ID (Contributor rights or above)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id"
+      ],
+      "type": "object"
+    },
+    "name": "fetch_design_data",
+    "title": "Fetch the ARR Data Hub record for a project"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
       "title": "Register an uploaded terrain"
     },
     "description": "Step 2 of a terrain import: register the PUT GeoTIFF as a Terrain and start the import.\n\nNeeds a launch-level agent key (the import can start AWS Batch); a read or\ndraft key gets 403 AGENT_LEVEL_INSUFFICIENT — the user creates a launch key\non the site's Agents page (/agents/).\n\nCall this only after the presigned PUT returned 200. Creates the Terrain row\n(status `creating`) and queues the import chain — reproject to UTM, publish\nthe layer + hillshade, style — which also seeds the project's six default\nboundary, friction, inflow, rainfall, building and mesh-region rows.\nReturns 202 with the terrain record; keep its `id` for get_terrain. A 400 UPLOAD_NOT_FOUND\nmeans no object is at `staging_key`: the PUT did not land (check its status\ncode and Content-Type) — do not retry finalize until it has.\n\nHeights the user says are on the ellipsoid (raw GPS or satellite heights): pass\nconvert_to_egm2008=True so a sea-level (EGM2008) copy is made after the import. For a\nterrain already in Hydrata, use convert_terrain_datum instead.",
@@ -1623,7 +1648,7 @@
       "readOnlyHint": true,
       "title": "Get the project's design criteria"
     },
-    "description": "Read the project's Design criteria: the engineer's design basis for working out flows (the minor and major\nstorms as AEP %, the time of concentration formula or 'not set', the runoff coefficients C, the rainfall (IDF)\ntable, the Minimum time of concentration `min_tc_min`: a shorter time is rounded up to it, usually 5 or 10 min,\nsensitivity, notes, the levels datum, `soil_moisture`: AMC I dry, II average or III wet, which hydrograph runs\napply to every curve number) and its warnings. Read them before\nexplaining or working out flows. Reads only: only a person changes the criteria, in the browser; relay the link.\nEach warning carries its subject_type ('design_criteria'), subject_id (the project) and fingerprint: dismiss one you\nhave checked with dismiss_warning, under the person's grant.",
+    "description": "Read the project's Design criteria: the engineer's design basis for working out flows (the minor and major\nstorms as AEP %, the time of concentration formula or 'not set', the runoff coefficients C, the rainfall (IDF)\ntable, the Minimum time of concentration `min_tc_min`: a shorter time is rounded up to it, usually 5 or 10 min,\nsensitivity, notes, the levels datum, `soil_moisture`: AMC I dry, II average or III wet, which hydrograph runs\napply to every curve number, `design_data`: the ARR Data Hub record, its losses, acknowledged or not) and its warnings. Read them before\nexplaining or working out flows. Reads only: only a person changes the criteria, in the browser; relay the link.\nEach warning carries its subject_type ('design_criteria'), subject_id (the project) and fingerprint: dismiss one you\nhave checked with dismiss_warning, under the person's grant.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -1757,6 +1782,63 @@
     },
     "name": "get_hydrograph_run",
     "title": "Read one hydrograph run"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Read one point's hydrograph series"
+    },
+    "description": "Read one point's hydrograph series of one event: m3/s values from start_utc every step_s seconds, under 20 KB. Read-only.\nTo feed a flood model use propose_inflow_link; never retype the values.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "duration_min": {
+          "description": "The event's duration in minutes",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "First value to return, when a series needs more than one reply",
+          "type": "integer"
+        },
+        "pattern": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The event's pattern number; default the design pattern"
+        },
+        "point": {
+          "description": "The point's name as the run names it (e.g. CH0+100-03A-J)",
+          "type": "string"
+        },
+        "project_id": {
+          "description": "The project ID",
+          "type": "integer"
+        },
+        "run_id": {
+          "description": "The run's `id`",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id",
+        "run_id",
+        "point",
+        "duration_min"
+      ],
+      "type": "object"
+    },
+    "name": "get_hydrograph_series",
+    "title": "Read one point's hydrograph series"
   },
   {
     "annotations": {
@@ -1936,7 +2018,7 @@
       "readOnlyHint": true,
       "title": "Get a run's full record"
     },
-    "description": "Get full details of a simulation run including timing and results.\n\nReturns the complete run record: status, progress, timing (start/end\ntimestamps, duration), compute details (backend, instance type, cost),\nmesh info, error messages, and result log. Use get_run_status for\nlightweight polling; use this for final results.\n\nThe presigned `s3_*_url` download links are ELIDED — each is a 6-hour\ncapability and no tool relays one. The results stay viewable through the\n`gn_layer_*` entries (published WMS layers on the project's map).\n\n`sww` reports the run's full time series (the raw ANUGA output): `state`\n(available, not_kept, archived, restoring or unreadable), `size_bytes`, and a `ui_url`\nto the Results panel where the person downloads it (or requests a restore\nof an archived one and is emailed when it is ready). The download link\nitself is never returned. `unreadable` means the storage refused the read:\nthere is no download to offer, so tell the person and ask them to ask the\noperator; `sww.error_code` and `sww.detail` carry the reason in words.\n\nCULVERTS (a complete run): `culverts` lists the flow the model moved THROUGH each\nculvert's barrel: `name`, `feature_id`, `peak_q_m3s` and `peak_q_time_s` (seconds\ninto the run), `volume_m3` (net volume through the barrel; null when the run kept\nno series), `warnings` (e.g. a mesh too coarse at the culvert), `has_timeseries`.\n`culvert_sign_convention` gives the sign once: positive flow runs from the\nculvert's Inlet to its Outlet. Relay `culverts_note`. This is the culvert's\nflow; get_flow_hydrograph on a line drawn along a culvert measures the flow\nACROSS that line, a different number, so quote `culverts` for a culvert.\n`culverts: []` means the run modelled no culvert (say so; never invent a\nnumber). When the culvert results cannot be read, `culverts` is absent and\n`culverts_note` says so; the rest of the run record is still good.\n\nSTABILITY (a complete run): `stability` is how the model behaved, graded from the run's own\nrecords: `class` (`boundary_fed`, `propagating`, `localised_persistent`, `local_transient`,\n`clip_artefact`, or null), `onset_sim_s` (seconds into the run), `location` (lon/lat of the\nspot, when the model recorded one), `severity` (`warning`, `info` or null) and `message`.\n`warnings` holds BOUNDARY_FED_VOLUME_GAIN when water came in through an open boundary after the\nrain and inflows ended: its `detail` names the boundary and the volume, its `hint` the fix.\nWhen there is something to say, `say_to_user` says it: RELAY it before you report any depth,\nflow or volume from the run. The run stays complete either way. The speed classes are\nprovisional (information only); a `clip_artefact` run has nothing to report.",
+    "description": "Get full details of a simulation run including timing and results.\n\nReturns the complete run record: status, progress, timing (start/end\ntimestamps, duration), compute details (backend, instance type, cost),\nmesh info, error messages, and result log. Use get_run_status for\nlightweight polling; use this for final results.\n\nThe presigned `s3_*_url` download links are ELIDED — each is a 6-hour\ncapability and no tool relays one. The results stay viewable through the\n`gn_layer_*` entries (published WMS layers on the project's map).\n\n`sww` reports the run's full time series (the raw ANUGA output): `state`\n(available, not_kept, archived, restoring or unreadable), `size_bytes`, and a `ui_url`\nto the Results panel where the person downloads it (or requests a restore\nof an archived one and is emailed when it is ready). The download link\nitself is never returned. `unreadable` means the storage refused the read:\nthere is no download to offer, so tell the person and ask them to ask the\noperator; `sww.error_code` and `sww.detail` carry the reason in words.\n\nCULVERTS (a complete run): `culverts` lists the flow the model moved THROUGH each\nculvert's barrel: `name`, `feature_id`, `peak_q_m3s` and `peak_q_time_s` (seconds\ninto the run), `volume_m3` (net volume through the barrel; null when the run kept\nno series), `warnings` (e.g. a mesh too coarse at the culvert), `has_timeseries`.\n`culvert_sign_convention` gives the sign once: positive flow runs from the\nculvert's Inlet to its Outlet. Relay `culverts_note`. This is the culvert's\nflow; get_flow_hydrograph on a line drawn along a culvert measures the flow\nACROSS that line, a different number, so quote `culverts` for a culvert.\n`culverts: []` means the run modelled no culvert (say so; never invent a\nnumber). When the culvert results cannot be read, `culverts` is absent and\n`culverts_note` says so; the rest of the run record is still good.\n\nOPEN EDGES (a complete run): `edge_flows` lists each open edge (`name`, `type`, `volume_out_m3`, `peak_out_m3s`,\n`peak_out_time_s`, and the raw `line_read_*` figures), `edge_flows_total` the water in, left and the factor\napplied. Facts only. Relay `edge_flows_note`, including how the figures were scaled.\n\nSTABILITY (a complete run): `stability` is how the model behaved, graded from the run's own\nrecords: `class` (`boundary_fed`, `propagating`, `localised_persistent`, `local_transient`,\n`clip_artefact`, or null), `onset_sim_s` (seconds into the run), `location` (lon/lat of the\nspot, when the model recorded one), `severity` (`warning`, `info` or null) and `message`.\n`warnings` holds BOUNDARY_FED_VOLUME_GAIN when water came in through an open boundary after the\nrain and inflows ended: its `detail` names the boundary and the volume, its `hint` the fix.\nWhen there is something to say, `say_to_user` says it: RELAY it before you report any depth,\nflow or volume from the run. The run stays complete either way. The speed classes are\nprovisional (information only); a `clip_artefact` run has nothing to report.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -1961,7 +2043,7 @@
       "readOnlyHint": true,
       "title": "Poll a run's status"
     },
-    "description": "Status of a simulation run, optionally waiting for it to move.\n\nUse this instead of get_run. Returns: id, status, `phase`, status_detail,\nprogress_pct (0-100), eta_seconds, error_message, compute_backend, `stability`\n(a complete run's, see get_run) and `say_to_user`.\n\nFOLLOWING A RUN FROM CHAT: call with wait_seconds=110. The call returns as soon\nas the status, phase or progress (5 points) changes, or after 110 s, whichever is\nfirst. Then RELAY `say_to_user` to the person (one short line after every call) and call\nagain. Do not sleep or wait yourself between calls: the wait happens inside this\ncall. After about 10 minutes of this in one turn, stop and tell the person to ask\nyou for the status: you cannot watch the run between their messages, and Hydrata\nemails them when it finishes. If the answer has `token_refresh_pending: true`, your sign-in\nis being refreshed: do not call again at once, follow `next_step`.\n\n`phase` is never empty: it is `status`, except `preparing_inputs` while a\n`computing` run has no progress yet (it is downloading its input package\nand building the domain — minutes on a big model; this is NOT a stall).\nTerminal states: complete, error, cancelled. A waiting call returns at once\non a terminal state.",
+    "description": "Status of a simulation run, optionally waiting for it to move.\n\nUse this instead of get_run. Returns: id, status, `phase`, status_detail,\nprogress_pct (0-100), eta_seconds, error_message, compute_backend, `stability`\n(a complete run's, see get_run) and `say_to_user`.\n\nFOLLOWING A RUN FROM CHAT: call with wait_seconds=110. The call returns as soon\nas the status, phase or progress (5 points) changes, or after 110 s, whichever is\nfirst. Then RELAY `say_to_user` to the person (one short line after every call) and call\nagain. Do not sleep or wait yourself between calls: the wait happens inside this\ncall. After about 10 minutes of this in one turn, stop and tell the person to ask\nyou for the status: you cannot watch the run between their messages, and Hydrata\nemails them when it finishes. If the answer has `token_refresh_pending: true`, your sign-in\nis being refreshed: do not call again at once, follow `next_step`.\n\n`phase` is never empty: it is `processing_results` once the compute has finished (no eta), else `status`, except `preparing_inputs` while a\n`computing` run has no progress yet (it is downloading its input package\nand building the domain — minutes on a big model; this is NOT a stall).\nTerminal states: complete, error, cancelled. A waiting call returns at once\non a terminal state.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -2093,7 +2175,7 @@
       "readOnlyHint": true,
       "title": "Wait for and read sub-catchments"
     },
-    "description": "Read sub-catchments. Without sub_catchments_id: the project's sets (of one line, with delineation_id), each with its\nversions. With it: one set, waiting while it is created on cloud compute: its nodes (each with its total catchment's\nfacts; a diverted point says the node its water goes on to, `diverted_to`), sub-catchments (id, label, where its\nlabel sits as `label_point`, the node it drains to, area, facts and its 'can share water' notes with their ids),\nreaches and links with their facts (a diversion's: area arriving, length, fall, slope, drain depth), the dragged\nboundaries and their state (waiting, in the terrain, kept as drawn), the proposals waiting for a person, and\n`sentences` to relay (for example 'The line has run again since these were created.', or 'Diversions changed\nunder Catchments. Take the diversions in.', which never holds a confirm). Each fact's unit, definition and source is given\nonce, in `fact_definitions`. Shapes stay on the map, except the outlines you ask for with outlines_of, and the\nstreams a divide goes on with streams_of (aim a divide at one). `timed_out` is normal: read again later. Read-only.",
+    "description": "Read sub-catchments. Without sub_catchments_id: the project's sets (one line each, with delineation_id) and their\nversions. With it: one set, waiting while it is created on cloud compute. The default reply is a summary: each\nsub-catchment's name, position, where it drains to, and counts of nodes, reaches and links; the dragged boundaries\nand their state, the proposals waiting for a person, and `sentences` to relay (these never hold a confirm). Facts and\nnotes (with their ids) for one sub-catchment, its node's total catchment and its reaches come from detail_of. Outlines\nand streams only for the ones you ask for (outlines_of, streams_of). `timed_out` is normal: read again later.\nRead-only.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -2108,6 +2190,21 @@
           ],
           "default": null,
           "description": "Without sub_catchments_id: list the sets of this line"
+        },
+        "detail_of": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "With sub_catchments_id: one sub-catchment in full (its `id` or `name`): its facts, its notes with their ids, its node's total catchment and the reaches at that node. Without it the read is a summary."
         },
         "outlines_of": {
           "anyOf": [
@@ -2828,7 +2925,7 @@
       "readOnlyHint": true,
       "title": "Preview a hydrograph run's event count"
     },
-    "description": "Preview a hydrograph run: how many events it would run (AEPs x durations x patterns), at no cost; nothing is\nstored or started. Say the count to the person before request_hydrograph_run. Read-only.\nThe rain is the project's design rainfall: the IDF table a person chose, spread in Australia by the ten ARR 2019\npatterns (an ensemble), elsewhere by one pattern. ARF is opt-in (`arf`). Losses: IL/CL in Australia, curve number\nelsewhere; no pre-burst, no baseflow. No flood scenarios use these hydrographs yet.",
+    "description": "Preview a hydrograph run: how many events it would run (AEPs x durations x patterns), at no cost; nothing is\nstored or started. Say the count to the person before request_hydrograph_run. Also lists what is still missing\n(`readiness`, in order); a run is refused only for items that block. Read-only.\nThe rain is the project's design rainfall: the IDF table a person chose, spread in Australia by the ten ARR 2019\npatterns (an ensemble), elsewhere by one pattern. ARF is opt-in (`arf`). Losses: IL/CL in Australia, curve number\nelsewhere; no pre-burst, no baseflow. No flood scenarios use these hydrographs yet.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -2864,6 +2961,30 @@
         "project_id": {
           "description": "The project ID",
           "type": "integer"
+        },
+        "sub_catchments_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The set to check (default: the newest)"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Version (default: draft, else latest confirmed)"
         }
       },
       "required": [
@@ -3010,7 +3131,7 @@
           "type": "integer"
         },
         "reason": {
-          "description": "One or two sentences the person reads before accepting: what you saw (for example the warning's sentence) and why this fixes it.",
+          "description": "One or two sentences, 1 to 200 characters, the person reads before accepting: what you saw (for example the warning's sentence) and why this fixes it.",
           "type": "string"
         },
         "terrain_id": {
@@ -3037,10 +3158,34 @@
       "readOnlyHint": false,
       "title": "Propose an external catchment for a river too large to extend to"
     },
-    "description": "Propose an external catchment: the HydroSHEDS catchment upstream of the terrain, for a river too large to extend to.\n\nOffer it after the person's own terrain and an extension have been ruled out (see the catchment finding's `fixes`).\nThe server copies the river and its crossing from the catchment finding for the terrain's box: no number you type is\nstored. It changes nothing until a PERSON accepts it on the map; applying its flow (their own series or a constant flow)\nis a person's act too, and no tool accepts, applies or acknowledges anything. Give the person `ui_url`.",
+    "description": "Propose an external catchment: the HydroSHEDS catchment upstream of the terrain, for a river too large to extend to.\n\nOffer it after the person's own terrain and an extension have been ruled out (see the catchment finding's `fixes`).\nThe server copies the river and its crossing from the catchment finding for the terrain's box: no number you type is\nstored. It changes nothing until a PERSON accepts it on the map; applying its flow (their own series or a constant flow)\nis a person's act too, and no tool accepts, applies or acknowledges anything. Give the person `ui_url`.\nWith hydrograph_network_id and hydrograph_point it also proposes a hydrograph run as the flow; a Draft run is refused.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "hydrograph_network_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "With hydrograph_point: the sub-catchments whose HEC-HMS run is proposed as the catchment's flow"
+        },
+        "hydrograph_point": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "With hydrograph_network_id: the point of that run, by name (CH0+100-03A-J, Outlet)"
+        },
         "lat": {
           "anyOf": [
             {
@@ -3108,7 +3253,7 @@
       "readOnlyHint": false,
       "title": "Propose a hydrograph value (a person accepts it)"
     },
-    "description": "Propose one hydrograph setting with its basis. It changes nothing: a person must accept it in Hydrata;\nyou cannot accept, revert, reject or edit a value, and no tool does. A newer proposal for the same key replaces your open one.\nTell the person it is waiting and what it would change (the reply gives before and after).",
+    "description": "Propose one hydrograph setting with its basis. It changes nothing: a person must accept it in Hydrata;\nyou cannot accept, revert, reject or edit a value, and no tool does. A newer proposal for the same key replaces your open one.\nTell the person it is waiting and what it would change (the reply gives before and after). The land-cover source, Tc\nformula and losses are the engineer's choice: propose one only from `choices`, with a basis; never assume one.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -3117,7 +3262,7 @@
           "type": "string"
         },
         "key": {
-          "description": "As get_hydrograph_settings names it: `transform`, `loss_method`, `reach_speed_m_s`, `snyder`, `reach:R<node>` or `diversion:D<node>`",
+          "description": "As get_hydrograph_settings names it: `transform`, `loss_method`, `reach_speed_m_s`, `snyder`, `reach:R<node>`, `diversion:D<node>`, or an engineer's choice: `land_cover_source`, `tc_formula`, `losses`",
           "type": "string"
         },
         "project_id": {
@@ -3162,7 +3307,7 @@
               "type": "object"
             }
           ],
-          "description": "A method name for `transform` or `loss_method`; m/s for `reach_speed_m_s`; else an object of the fields to set, e.g. {\"speed\": 2.0}. A diversion table is [inflow, diverted] pairs in m3/s: {\"kind\": \"table\", \"table\": [[0, 0], [10, 5]]}. A reach's lag_min comes from its length and speed: propose those."
+          "description": "A method name for `transform` or `loss_method`; m/s for `reach_speed_m_s`; else an object of the fields to set, e.g. {\"speed\": 2.0}. A diversion table is [inflow, diverted] pairs in m3/s: {\"kind\": \"table\", \"table\": [[0, 0], [10, 5]]}. A reach's lag_min comes from its length and speed: propose those. `land_cover_source` takes a source key, `tc_formula` a formula, `losses` {\"initial_loss_mm\", \"continuing_loss_mm_h\"}; options are in `choices`."
         },
         "version": {
           "anyOf": [
@@ -3188,6 +3333,77 @@
     },
     "name": "propose_hydrograph_value",
     "title": "Propose a hydrograph value (a person accepts it)"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Propose an ANUGA inflow from a hydrograph point (a person accepts it)"
+    },
+    "description": "Propose that a network point feeds an Inflow location of the flood model: it returns the four checks (time base, run\nlength, counted twice, draft). It changes nothing: a person accepts it on the map. A Draft run is refused. Without\ninflow_id and feature_id it lists the Inflow locations. Nothing is copied by hand.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "feature_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The Inflow location's feature id"
+        },
+        "inflow_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The Inflow layer id; omit with feature_id to list the Inflow locations"
+        },
+        "point": {
+          "description": "The network point by its name as the run names it (e.g. CH0+100-03A-J), from get_hydrograph_run",
+          "type": "string"
+        },
+        "project_id": {
+          "description": "The project ID (Contributor rights or above)",
+          "type": "integer"
+        },
+        "scenario_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The scenario whose event the four checks are read for"
+        },
+        "sub_catchments_id": {
+          "description": "The set's `sub_catchments_id`",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project_id",
+        "sub_catchments_id",
+        "point"
+      ],
+      "type": "object"
+    },
+    "name": "propose_inflow_link",
+    "title": "Propose an ANUGA inflow from a hydrograph point (a person accepts it)"
   },
   {
     "annotations": {
@@ -3221,7 +3437,7 @@
           "type": "integer"
         },
         "reason": {
-          "description": "One or two sentences the person reads before deciding: what you saw (for example a road or a drain the terrain does not hold) and why the boundary goes this way.",
+          "description": "One or two sentences, 1 to 200 characters, the person reads before deciding: what you saw (for example a road or a drain the terrain does not hold) and why the boundary goes this way.",
           "type": "string"
         },
         "sub_catchment_ids": {
@@ -3421,6 +3637,94 @@
     },
     "name": "retry_run",
     "title": "Retry a failed run"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Read a run's depths at points or along a line"
+    },
+    "description": "The run's peak depth, water level and speed at named places, or along a line.\n\nReads the published max rasters (what the map shows). Per point: `depth_max_m`, `stage_max_m`,\n`velocity_max_ms`, `inside_model`, and `message` when there is no result. A line gives `profile`.\nNo time of peak is kept; say so. Relay `say_to_user`. Read-only.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "line": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Instead of points: [[lon, lat], ...] (2 to 150) to read a profile along"
+        },
+        "names": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional place name for each point, in order, echoed back"
+        },
+        "points": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Up to 100 [longitude, latitude] pairs in WGS84 (longitude FIRST)"
+        },
+        "run_id": {
+          "description": "The run ID (a complete run)",
+          "type": "integer"
+        },
+        "samples": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Profile samples along the line (default 50, at most 200)"
+        }
+      },
+      "required": [
+        "run_id"
+      ],
+      "type": "object"
+    },
+    "name": "sample_result",
+    "title": "Read a run's depths at points or along a line"
   },
   {
     "annotations": {

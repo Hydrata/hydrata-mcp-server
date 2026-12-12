@@ -267,7 +267,9 @@ mcp = FastMCP(
         "rain-on-grid (rain falls on the whole model domain) or an inflow hydrograph at a place they name, and "
         "if they say 'hydrograph' ask whether they mean an inflow hydrograph that drives the model or the flow "
         "hydrograph they want out of the results; do not choose for them. Ask the datum of their levels, as "
-        "above. Before the build, tell them the losses you applied and the basis of each rainfall series "
+        "above. Name each road, rail or embankment crossing you can see and ask the engineer to confirm each on the map before you build. "
+        "The IFD dataset, land cover, Tc formula and losses are the engineer's to choose and yours to propose; never name a losses source the tools did not give. "
+        "Before the build, tell them the losses you applied and the basis of each rainfall series "
         "(excess or gross): the simulation applies no losses, so rain-on-grid takes rainfall after "
         "losses (initial and continuing losses already taken off, never a runoff coefficient), and say where the design depth came from or that it is unverified. "
         "INPUTS: call describe_input_kinds for the formats. Send vector inputs (boundary, "
@@ -343,9 +345,11 @@ mcp = FastMCP(
         "and the fix. "
         "FLOW ACROSS A LINE: get_flow_hydrograph(run_id, line) integrates depth times velocity normal to a "
         "drawn line from the run's playback store: relay the peak, its time, the volume, the sign convention "
-        "and the mass-balance line; it is not a gauge reading. The browser's Profile panel has a Flow tab that "
+        "and the mass-balance line; it is not a gauge reading. Open-edge flows (get_run) are tied to the mass balance; a drawn-line reading uses smoothed results and reads high where flow is a few cells wide. The browser's Profile panel has a Flow tab that "
         "draws the same hydrograph for a line the person draws; there is no other results hydrograph screen, so "
         "never promise one, and never promise an output or a screen that no tool here produces. "
+        "DEPTHS AT NAMED PLACES: sample_result(run_id, points, names) gives the peak depth, level and speed at each; "
+        "a line gives a profile. Say a point outside the model has no result. "
         "HYDROGRAPHS: say the event count (preview_hydrograph_run) before request_hydrograph_run. Only a person accepts a "
         "proposed value, chooses the rainfall table, switches Mean or Median, or attaches a design storm. "
         "PERMISSIONS: say once, at the start, that claude.ai will ask to allow each Hydrata tool the first time it "
@@ -374,6 +378,8 @@ TOOL_ANNOTATIONS = {
     "get_run": ("Get a run's full record", True, False, True),
     # TASK-4032: a POST that only reads the playback store.
     "get_flow_hydrograph": ("Flow across a line for a run", True, False, True),
+    # TASK-4871: a GET that reads the run's max rasters.
+    "sample_result": ("Read a run's depths at points or along a line", True, False, True),
     "list_runs": ("List a project's runs", True, False, True),
     "get_terrain": ("Wait for a terrain import", True, False, True),
     # TASK-4108: read the ground (point heights; a profile along a line) before placing a structure on it.
@@ -465,6 +471,8 @@ TOOL_ANNOTATIONS = {
     # TASK-4666 (Decision 953 A): dismisses one warning (advice) under the person's grant; never accepts or rejects.
     "dismiss_warning": ("Dismiss a warning under the person's grant", False, False, True),
     "get_design_criteria": ("Get the project's design criteria", True, False, True),
+    # TASK-5107 (epic 5142, D2): a fetch from the public ARR Data Hub; a repeat makes a new record (not idempotent); never acknowledges
+    "fetch_design_data": ("Fetch the ARR Data Hub record for a project", False, False, False),
     # TASK-4716 (epic 4674 W8.5): the flow estimates of a set; the agent shows them, never chooses a formula or a C
     "get_flow_estimates": ("Read the flow estimates of sub-catchments", True, False, True),
     # TASK-4849 (epic 4814 W5.5, D16, H6): agents read, propose and ask for runs; only a person accepts. No accept tool.
@@ -472,6 +480,14 @@ TOOL_ANNOTATIONS = {
     "propose_hydrograph_value": ("Propose a hydrograph value (a person accepts it)", False, False, False),
     "list_hydrograph_runs": ("List a project's hydrograph runs", True, False, True),
     "get_hydrograph_run": ("Read one hydrograph run", True, False, True),
+    # TASK-5149 (epic 5142): a proposal a person accepts on the map; and one point's series of one event, read-only
+    "propose_inflow_link": (
+        "Propose an ANUGA inflow from a hydrograph point (a person accepts it)",
+        False,
+        False,
+        False,
+    ),
+    "get_hydrograph_series": ("Read one point's hydrograph series", True, False, True),
     # a POST, but it only counts the events: nothing is stored and nothing is spent
     "preview_hydrograph_run": ("Preview a hydrograph run's event count", True, False, True),
     # starts a Batch job (SPENDS_COMPUTE); no cost to the project; the same inputs return the live run, so a repeat is safe

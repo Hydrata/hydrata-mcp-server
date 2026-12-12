@@ -30,6 +30,11 @@ CAP history:
   the ten new tools' names, titles, annotations and schemas (7595, incl. the pattern enums; nothing to cut short of
   dropping a tool), their texts (6210: refusals, units, and who alone accepts, chooses, switches or attaches), the
   soil_moisture field (+109) and the instructions sentence below (+210).
+- TASK-5156 (12-12-26): raised 179226 -> 186900 (+7674; measured 186656, +244 margin) ONCE, after the last tool change of
+  epic TASK-5142. Added since the 5089 trim: sample_result (4871), the hydrograph-run, Data Hub fetch/acknowledge, IFD and
+  readiness tools (5107, W1), propose_inflow_link and get_hydrograph_series (5149), edge-flow and processing-state text
+  (5152, 5154), readable element names (5148), write_input_layer stored extent (5104), the instructions' crossings and
+  engineer-chooses sentences (+275), and "1 to 200 characters" on three reason arguments.
 """
 
 import json
@@ -38,7 +43,7 @@ import pytest
 
 from tests.helpers import reload_server
 
-CAP = 179226  # bytes: re-measured 11-12-26 on epic 4814 + main (5076, 4872) after the TASK-5089 trim (see CAP history above)
+CAP = 186900  # bytes: raised once 12-12-26 by TASK-5156 for epic 5142 (measured 186656; see CAP history above)
 
 
 async def _connect_payload_bytes(server) -> int:

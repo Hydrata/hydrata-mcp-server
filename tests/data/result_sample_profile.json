@@ -1,0 +1,55 @@
+{
+ "run_id": 89,
+ "crs": "EPSG:4326",
+ "time_of_peak": null,
+ "units": {
+  "depth_max_m": "m",
+  "stage_max_m": "m (same datum as the terrain)",
+  "velocity_max_ms": "m/s"
+ },
+ "profile": {
+  "length_m": 169.59,
+  "samples": [
+   {
+    "distance_m": 0.0,
+    "lon": 149.2485656796522,
+    "lat": -37.025858074747475,
+    "depth_max_m": 0.1,
+    "stage_max_m": 50.1,
+    "velocity_max_ms": 0.6,
+    "inside_model": true
+   },
+   {
+    "distance_m": 56.53,
+    "lon": 149.24920227837686,
+    "lat": -37.02584600095987,
+    "depth_max_m": 0.7,
+    "stage_max_m": 50.7,
+    "velocity_max_ms": 0.6,
+    "inside_model": true
+   },
+   {
+    "distance_m": 113.06,
+    "lon": 149.2498388771015,
+    "lat": -37.025833927172265,
+    "depth_max_m": 1.2,
+    "stage_max_m": 51.2,
+    "velocity_max_ms": 0.6,
+    "inside_model": true
+   },
+   {
+    "distance_m": 169.59,
+    "lon": 149.25047547582616,
+    "lat": -37.02582185338466,
+    "depth_max_m": 1.8,
+    "stage_max_m": 51.8,
+    "velocity_max_ms": 0.6,
+    "inside_model": true
+   }
+  ],
+  "max_depth_m": 1.8
+ },
+ "notes": [
+  "The time of peak is not kept: the run publishes no time-of-peak raster, so none is given."
+ ]
+}

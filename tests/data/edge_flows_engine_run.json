@@ -1,0 +1,28 @@
+{
+ "run_id": 7,
+ "edges": [
+  {
+   "name": "Outlet",
+   "type": "Dirichlet",
+   "volume_out_m3": 4301.7,
+   "volume_in_m3": 0.0,
+   "peak_out_m3s": 19.295,
+   "peak_out_time_s": 120.0,
+   "line_read_volume_m3": 5210.7,
+   "line_read_peak_m3s": 23.373
+  }
+ ],
+ "total_in_m3": 6000.0,
+ "rain_in_m3": 0.0,
+ "inflow_in_m3": 6000.0,
+ "left_in_model_m3": 1698.3,
+ "out_by_difference_m3": 4301.7,
+ "scale": 0.8256,
+ "sign_convention": "Flow out through an edge is positive; water that came in through an edge counts against its volume.",
+ "scaled": true,
+ "basis": "Each edge's share is read across the edge from the stored depth and velocity. That reading runs high on a coarse mesh, so the edge volumes were multiplied by one factor (0.8256) so that together they equal the water that left the model (rain + inflow minus the water left in it). The unscaled reading is given beside each edge. Each peak is the unscaled peak times the same factor: the factor comes from volumes, and it may not hold at the moment of the peak. The water that came in through an edge is the unscaled reading.",
+ "notes": [
+  "Results are saved every 30 s, so the true peak may fall up to 15 s either side of the time shown and may be slightly higher."
+ ],
+ "frame_spacing_s": 30.0
+}

@@ -19,7 +19,8 @@ Left out on purpose:
   (grade A, hydrology.rainfall_sources), and grade A outranks the National (B) sources when a duration band nobody pinned is
   filled automatically (auto_pick_for runs on every table create), so an agent-written table would take the place of a
   national one with no stated source. The CSV import (idf-tables/import-csv/) is a person's upload, with its source stated.
-* The ARR temporal patterns (ten per duration). They sit in the ARR Data Hub record, which no endpoint reads; a hydrograph run
+* The ARR temporal patterns (ten per duration). They sit in the ARR Data Hub record (fetch_design_data, read in get_design_criteria; the
+  patterns themselves are not listed); a hydrograph run
   uses them (preview_hydrograph_run). A design storm here uses one pattern shape.
 """
 

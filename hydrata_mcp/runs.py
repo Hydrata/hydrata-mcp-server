@@ -2,8 +2,11 @@
 
 import asyncio
 import json
+import math
 from http import HTTPStatus
 from typing import Annotated
+
+from fastmcp.exceptions import ToolError
 
 from ._common import _data, _tool, client
 from ._helpers import (
@@ -291,7 +294,7 @@ async def get_run_status(
     emails them when it finishes. If the answer has `token_refresh_pending: true`, your sign-in
     is being refreshed: do not call again at once, follow `next_step`.
 
-    `phase` is never empty: it is `status`, except `preparing_inputs` while a
+    `phase` is never empty: it is `processing_results` once the compute has finished (no eta), else `status`, except `preparing_inputs` while a
     `computing` run has no progress yet (it is downloading its input package
     and building the domain — minutes on a big model; this is NOT a stall).
     Terminal states: complete, error, cancelled. A waiting call returns at once
@@ -372,6 +375,11 @@ def _run_status_line(record: dict) -> str:
             f"{label} is preparing its inputs (downloading the input package and building the "
             f"domain; this takes a few minutes and is not a stall){suffix}."
         )
+    if phase == "processing_results":
+        return (
+            f"{label} has finished computing and is processing its results (turning them into map "
+            f"layers); there is no time estimate for this step{suffix}."
+        )
     pct = record.get("progress_pct")
     if phase == "computing" and isinstance(pct, (int, float)):
         eta = _eta_words(record.get("eta_seconds"))
@@ -398,8 +406,13 @@ def _run_phase(status_record: dict) -> str:
     gmc TASK-2392's 'Preparing inputs…': a computing run with no progress yet is
     still downloading its package. Never empty ('unknown' if the API sends none)."""
     status = status_record.get("status") or "unknown"
-    if status == "computing" and status_record.get("progress_pct") is None:
+    pct = status_record.get("progress_pct")
+    if status == "processing":
+        return "processing_results"
+    if status == "computing" and pct is None:
         return "preparing_inputs"
+    if status == "computing" and isinstance(pct, (int, float)) and not isinstance(pct, bool) and pct >= 100:
+        return "processing_results"  # TASK-5154: the compute is over; results are being turned into layers
     return status
 
 
@@ -496,6 +509,10 @@ async def get_run(
     number). When the culvert results cannot be read, `culverts` is absent and
     `culverts_note` says so; the rest of the run record is still good.
 
+    OPEN EDGES (a complete run): `edge_flows` lists each open edge (`name`, `type`, `volume_out_m3`, `peak_out_m3s`,
+    `peak_out_time_s`, and the raw `line_read_*` figures), `edge_flows_total` the water in, left and the factor
+    applied. Facts only. Relay `edge_flows_note`, including how the figures were scaled.
+
     STABILITY (a complete run): `stability` is how the model behaved, graded from the run's own
     records: `class` (`boundary_fed`, `propagating`, `localised_persistent`, `local_transient`,
     `clip_artefact`, or null), `onset_sim_s` (seconds into the run), `location` (lon/lat of the
@@ -512,7 +529,9 @@ async def get_run(
         data["sww"] = await _sww_summary(run_id, data)
         data["ui_url"] = data["sww"].get("ui_url")
         if data.get("status") == "complete":
-            data.update(await _culvert_summary(run_id))
+            culverts, edges = await asyncio.gather(_culvert_summary(run_id), _edge_flows_summary(run_id))
+            data.update(culverts)
+            data.update(edges)
             stability = _stability_line(data)
             if stability:
                 data["say_to_user"] = f"Run {run_id}: {stability}"
@@ -633,6 +652,95 @@ async def _run_has_culverts(run_id) -> bool | None:
         return bool(await _culvert_rows(run_id))
     except Exception:
         return None
+
+
+# ---------------------------------------------------------------------------
+# TASK-5152 (epic 5142 D18): the flow in and out at each open edge, from hydrata's GET runs/<id>/edge-flows/
+# (gn_anuga.edge_flows). Facts only: nothing here grades or flags a result.
+# ---------------------------------------------------------------------------
+EDGE_FLOWS_CLIENT_TIMEOUT_S = 75.0  # hydrata reads the store once (its own 60 s budget), then serves it from its cache
+
+
+def _edge_line(edge: dict, scaled: bool = False) -> str:
+    label = _data(edge.get("name")) or "an open edge"
+    out, peak = edge.get("volume_out_m3"), edge.get("peak_out_m3s")
+    words = f"{label} ({edge.get('type')}): "
+    words += f"{out:,.0f} m3 out" if isinstance(out, (int, float)) else "no volume read"
+    if isinstance(peak, (int, float)) and not isinstance(peak, bool):
+        words += f", peak {peak:.2f} m3/s"
+        when = edge.get("peak_out_time_s")
+        if isinstance(when, (int, float)) and not isinstance(when, bool):
+            words += f" at {_clock(when)} into the run"
+    came_in = edge.get("volume_in_m3")
+    if isinstance(came_in, (int, float)) and came_in > 0:
+        words += f" ({came_in:,.0f} m3 came in through it, already taken off the volume out; that is the raw reading)"
+    raw_v, raw_p = edge.get("line_read_volume_m3"), edge.get("line_read_peak_m3s")
+    if scaled and isinstance(raw_v, (int, float)) and isinstance(raw_p, (int, float)):
+        return words + f". Raw line reading before the factor: {raw_v:,.0f} m3, peak {raw_p:.2f} m3/s."
+    return words + "."
+
+
+async def _edge_flows_summary(run_id) -> dict:
+    """`edge_flows`, `edge_flows_total` and `edge_flows_note` for a complete run; best effort, never fails get_run."""
+    try:
+        body = await client.get(f"/runs/{run_id}/edge-flows/", timeout=EDGE_FLOWS_CLIENT_TIMEOUT_S)
+    except Exception as exc:
+        status = getattr(exc, "status", None)
+        if status == HTTPStatus.NOT_FOUND:
+            return {"edge_flows_note": f"Run {run_id} kept no playback store, so there are no edge flows to read."}
+        why = f"Hydrata answered {status}" if status else "the request failed"
+        return {
+            "edge_flows_note": f"The flow at the open edges of run {run_id} could not be read ({why}); the rest of the run record is good."
+        }
+    if not isinstance(body, dict) or not isinstance(body.get("edges"), list):
+        return {
+            "edge_flows_note": f"The flow at the open edges of run {run_id} could not be read; the rest of the run record is good."
+        }
+    edges = [
+        {
+            "name": _data(e.get("name")),
+            "type": e.get("type"),
+            "volume_out_m3": e.get("volume_out_m3"),
+            "volume_in_m3": e.get("volume_in_m3"),
+            "peak_out_m3s": e.get("peak_out_m3s"),
+            "peak_out_time_s": e.get("peak_out_time_s"),
+            "line_read_volume_m3": e.get("line_read_volume_m3"),
+            "line_read_peak_m3s": e.get("line_read_peak_m3s"),
+        }
+        for e in body["edges"]
+        if isinstance(e, dict)
+    ]
+    total = {
+        k: body.get(k)
+        for k in ("total_in_m3", "rain_in_m3", "inflow_in_m3", "left_in_model_m3", "out_by_difference_m3")
+    }
+    scale, scaled = body.get("scale"), body.get("scaled") is True
+    total.update({"scale": scale, "scaled": scaled, "frame_spacing_s": body.get("frame_spacing_s")})
+    if not edges:
+        return {"edge_flows": [], "edge_flows_total": total, "edge_flows_note": str(body.get("basis") or "")}
+    went_in = total.get("total_in_m3")
+    head = (
+        f"{went_in:,.0f} m3 went in (rain + inflow)"
+        if isinstance(went_in, (int, float))
+        else "Rain and inflow could not be read"
+    )
+    left = total.get("left_in_model_m3")
+    if isinstance(left, (int, float)):
+        head += f"; {left:,.0f} m3 is left in the model at the end"
+    note = f"Flow out of each open edge of run {run_id}: {head}. "
+    out = total.get("out_by_difference_m3")
+    if scaled and isinstance(scale, (int, float)) and isinstance(out, (int, float)):
+        note += (
+            f"Every edge's volume out and peak out was multiplied by {scale:g} so that the edges add up to the {out:,.0f} m3 that left "
+            "the model on the water balance (rain + inflow minus the water left); the raw reading across each edge "
+            "is given beside it. "
+        )
+    note += " ".join(_edge_line(e, scaled) for e in edges)
+    note += f" {body.get('sign_convention') or ''} {body.get('basis') or ''}"
+    caveats = [str(n) for n in (body.get("notes") or []) if n]
+    if caveats:
+        note += " " + " ".join(caveats)
+    return {"edge_flows": edges, "edge_flows_total": total, "edge_flows_note": note.strip()}
 
 
 # ---------------------------------------------------------------------------
@@ -796,6 +904,118 @@ async def get_flow_hydrograph(
     # geometry); a run that modelled a culvert (or whose culverts cannot be read) gets the conditional sentence.
     if await _run_has_culverts(run_id) is not False:
         body["say_to_user"] += f" {NOT_THE_BARREL_WORDS}"
+    return json.dumps(body, indent=2)
+
+
+# ---------------------------------------------------------------------------
+# TASK-4871 (epic 5142): sample_result, a run's peak depth, level and speed at places the person named
+# ---------------------------------------------------------------------------
+SAMPLE_RESULT_MAX_POINTS = 100
+
+
+def _result_pairs(value, label: str, minimum: int) -> list[list[float]]:
+    """`value` as WGS84 [lon, lat] pairs, or a ToolError before any request."""
+    if not isinstance(value, list) or len(value) < minimum:
+        raise ToolError(f"{label} must be a list of at least {minimum} [lon, lat] pairs. Nothing was sent.")
+    for position, pair in enumerate(value, start=1):
+        numbers = isinstance(pair, (list, tuple)) and len(pair) == 2
+        if not numbers or any(
+            isinstance(n, bool) or not isinstance(n, (int, float)) or not math.isfinite(n) for n in pair
+        ):
+            raise ToolError(f"{label}[{position}] must be [lon, lat] numbers. Nothing was sent.")
+        if not (-180 <= pair[0] <= 180 and -90 <= pair[1] <= 90):
+            raise ToolError(
+                f"{label}[{position}] is not WGS84: give [longitude, latitude] in degrees. Nothing was sent."
+            )
+    return [[float(lon), float(lat)] for lon, lat in value]
+
+
+def _sample_point_line(point: dict) -> str:
+    who = point.get("name") or f"({point.get('lon')}, {point.get('lat')})"
+    if point.get("message"):
+        return f"{who}: {point['message']}"
+    parts = []
+    if point.get("depth_max_m") is not None:
+        parts.append(f"depth {point['depth_max_m']} m")
+    if point.get("stage_max_m") is not None:
+        parts.append(f"level {point['stage_max_m']} m")
+    if point.get("velocity_max_ms") is not None:
+        parts.append(f"speed {point['velocity_max_ms']} m/s")
+    return f"{who}: {', '.join(parts)}"
+
+
+@_tool("sample_result")
+async def sample_result(
+    run_id: Annotated[int, "The run ID (a complete run)"],
+    points: Annotated[
+        list[list[float]] | None, "Up to 100 [longitude, latitude] pairs in WGS84 (longitude FIRST)"
+    ] = None,
+    names: Annotated[list[str] | None, "Optional place name for each point, in order, echoed back"] = None,
+    line: Annotated[
+        list[list[float]] | None, "Instead of points: [[lon, lat], ...] (2 to 150) to read a profile along"
+    ] = None,
+    samples: Annotated[int | None, "Profile samples along the line (default 50, at most 200)"] = None,
+) -> str:
+    """The run's peak depth, water level and speed at named places, or along a line.
+
+    Reads the published max rasters (what the map shows). Per point: `depth_max_m`, `stage_max_m`,
+    `velocity_max_ms`, `inside_model`, and `message` when there is no result. A line gives `profile`.
+    No time of peak is kept; say so. Relay `say_to_user`. Read-only.
+    """
+    if (points is None) == (line is None):
+        raise ToolError("Give either points or line, not both and not neither. Nothing was sent.")
+    params: dict = {}
+    if points is not None:
+        pairs = _result_pairs(points, "points", 1)
+        if len(pairs) > SAMPLE_RESULT_MAX_POINTS:
+            raise ToolError(
+                f"points holds at most {SAMPLE_RESULT_MAX_POINTS} points (got {len(pairs)}). Nothing was sent."
+            )
+        if names is not None and len(names) != len(pairs):
+            raise ToolError(f"names has {len(names)} entries for {len(pairs)} points. Nothing was sent.")
+        params["points"] = "MULTIPOINT(" + ", ".join(f"({lon!r} {lat!r})" for lon, lat in pairs) + ")"
+    else:
+        pairs = _result_pairs(line, "line", 2)
+        params["line"] = "LINESTRING(" + ", ".join(f"{lon!r} {lat!r}" for lon, lat in pairs) + ")"
+        if samples is not None:
+            params["samples"] = str(int(samples))
+    body, status_code = await client.get_with_status(f"/runs/{run_id}/result-sample/", params=params)
+    code = body.get("error_code") if isinstance(body, dict) else None
+    if status_code == HTTPStatus.NOT_FOUND and code == "NO_RESULT_RASTERS":
+        return json.dumps(
+            {
+                "outcome": "no_result_rasters",
+                "run_id": run_id,
+                "say_to_user": f"Run {run_id} has no published max depth, level or speed, so there is nothing to "
+                "read (it may not have finished).",
+            },
+            indent=2,
+        )
+    if status_code == HTTPStatus.NOT_FOUND:
+        raise HydrataAPIError(f"Run {run_id} was not found, or you cannot read it.", status=status_code, code=code)
+    if status_code >= 400 or not isinstance(body, dict):
+        detail = (body.get("detail") or body.get("error")) if isinstance(body, dict) else None
+        raise HydrataAPIError(str(detail or body)[:300], status=status_code)
+    notes = " ".join(body.get("notes") or [])
+    if points is not None:
+        rows = body.get("points") or []
+        if len(rows) != len(pairs):
+            raise HydrataAPIError(
+                f"The result sampler answered {len(rows)} points for {len(pairs)}; they would not line up with "
+                "your points, so nothing is returned."
+            )
+        for index, row in enumerate(rows):
+            if names:
+                row["name"] = names[index]
+        say = " ".join(_sample_point_line(row) for row in rows)
+    else:
+        profile = body.get("profile") or {}
+        rows = profile.get("samples") or []
+        say = f"Read {len(rows)} samples along {profile.get('length_m')} m"
+        say += f"; deepest {profile['max_depth_m']} m." if profile.get("max_depth_m") is not None else "; no depth."
+        if profile.get("message"):
+            say += f" {profile['message']}"
+    body["say_to_user"] = f"{say} {notes}".strip()
     return json.dumps(body, indent=2)
 
 

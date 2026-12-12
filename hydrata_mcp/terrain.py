@@ -2743,6 +2743,17 @@ async def cancel_terrain_extension(
 # A proposal changes nothing until a PERSON accepts it on the map; applying its flow is a person's act too. No tool does either.
 # ---------------------------------------------------------------------------
 EXTERNAL_CATCHMENTS_PATH = "/projects/{project_id}/external-catchments/"
+HYDROGRAPH_PROPOSED_STEP = (
+    "Give the person ui_url. Do not build yet: once they accept it, they apply 'From a hydrograph run' on its inflow; "
+    "only a person applies a flow."
+)
+HYDROGRAPH_BASIS_CODES = {
+    "draft_fetch_not_acknowledged",
+    "draft_losses_not_chosen",
+    "point_unknown",
+    "NO_SUCH_NETWORK",
+    "INVALID_HMS",
+}
 PROPOSED_STEP = (
     "Give the person ui_url. Do not build yet: once they accept it, its inflow still needs a flow, and only a person applies "
     "it (your own series or a constant flow)."
@@ -2762,6 +2773,12 @@ async def propose_external_catchment(
     ] = None,
     lon: Annotated[float | None, "Only to choose between two crossings of one river: the crossing's longitude"] = None,
     lat: Annotated[float | None, "Only to choose between two crossings of one river: the crossing's latitude"] = None,
+    hydrograph_network_id: Annotated[
+        int | None, "With hydrograph_point: the sub-catchments whose HEC-HMS run is proposed as the catchment's flow"
+    ] = None,
+    hydrograph_point: Annotated[
+        str | None, "With hydrograph_network_id: the point of that run, by name (CH0+100-03A-J, Outlet)"
+    ] = None,
 ) -> str:
     """Propose an external catchment: the HydroSHEDS catchment upstream of the terrain, for a river too large to extend to.
 
@@ -2769,8 +2786,17 @@ async def propose_external_catchment(
     The server copies the river and its crossing from the catchment finding for the terrain's box: no number you type is
     stored. It changes nothing until a PERSON accepts it on the map; applying its flow (their own series or a constant flow)
     is a person's act too, and no tool accepts, applies or acknowledges anything. Give the person `ui_url`.
+    With hydrograph_network_id and hydrograph_point it also proposes a hydrograph run as the flow; a Draft run is refused.
     """
+    if (hydrograph_network_id is None) != (hydrograph_point is None):
+        words = "A hydrograph run basis needs both hydrograph_network_id and hydrograph_point, so I proposed nothing."
+        result = {"outcome": "refused", "error_code": "INVALID_HMS", "http_status": 400}
+        result["next_step"] = "Give both (the point by its name), or neither; tell the person."
+        await _hand_back(result, project_id, {"error_code": "INVALID_HMS"}, _clamp(words), panel="catchments")
+        return json.dumps(result, indent=2)
     payload: dict = {"reach_id": reach_id, "note": note}
+    if hydrograph_network_id is not None:
+        payload["hydrograph"] = {"network": hydrograph_network_id, "point": hydrograph_point}
     if terrain_id is not None:
         payload["terrain_id"] = terrain_id
     if lon is not None and lat is not None:
@@ -2799,6 +2825,13 @@ async def propose_external_catchment(
             "own, or a constant flow."
         )
         result = {"outcome": "proposed", "http_status": status, **reply, "next_step": PROPOSED_STEP}
+        basis = reply.get("hydrograph_basis") if isinstance(reply.get("hydrograph_basis"), dict) else None
+        if basis:
+            say += (
+                f" Its flow is proposed as the hydrograph of {basis.get('point_name') or basis.get('point')} from HEC-HMS run "
+                f"{basis.get('run')} of {basis.get('network_name')}; a person applies it on the map."
+            )
+            result["next_step"] = HYDROGRAPH_PROPOSED_STEP
         await _hand_back(
             result,
             project_id,
@@ -2818,6 +2851,27 @@ async def propose_external_catchment(
         result["next_step"] = (
             "Tell the person they need Editor access to this project, which the project owner can give."
         )
+    elif code in HYDROGRAPH_BASIS_CODES:
+        # the hydrograph run basis was refused: nothing was proposed. The server's sentence names the run, the Draft reason or the points.
+        words = f"I proposed nothing. {_sentence(reply.get('detail')) or 'Hydrata refused that hydrograph run.'}"
+        if code == "draft_fetch_not_acknowledged":
+            result["next_step"] = (
+                "Tell the person: the run stands on a Data Hub fetch they have not acknowledged. They acknowledge it on the "
+                "Design rainfall panel, then you propose again."
+            )
+        elif code == "draft_losses_not_chosen":
+            result["next_step"] = (
+                "Tell the person: the losses were not chosen when that run was made. They choose the losses on the Land use "
+                "panel and run again, then you propose again."
+            )
+        elif code == "point_unknown":
+            result["next_step"] = (
+                "Choose a point by its name from the list in the reply and propose again; tell the person."
+            )
+        else:
+            result["next_step"] = (
+                "Read hydrata_reply, fix the set or point, and propose again; tell the person what happened."
+            )
     elif code == "ALREADY_PROPOSED" or status == 409:
         words = "That river already has an external catchment on the map, waiting for you or already accepted."
         result["next_step"] = "Do not propose it again. Give the person ui_url: it is waiting for them on the map."

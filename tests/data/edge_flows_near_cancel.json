@@ -1,0 +1,38 @@
+{
+ "run_id": 7,
+ "edges": [
+  {
+   "name": "Bottom edge",
+   "type": "Transmissive",
+   "volume_out_m3": 17500.0,
+   "volume_in_m3": 0.0,
+   "peak_out_m3s": 100.0,
+   "peak_out_time_s": 200.0,
+   "line_read_volume_m3": 17500.0,
+   "line_read_peak_m3s": 100.0
+  },
+  {
+   "name": "Top edge",
+   "type": "Transmissive",
+   "volume_out_m3": -17150.0,
+   "volume_in_m3": 17150.0,
+   "peak_out_m3s": 0.0,
+   "peak_out_time_s": null,
+   "line_read_volume_m3": -17150.0,
+   "line_read_peak_m3s": 0.0
+  }
+ ],
+ "total_in_m3": 40385.0,
+ "rain_in_m3": 0.0,
+ "inflow_in_m3": 40385.0,
+ "left_in_model_m3": 40000.0,
+ "out_by_difference_m3": 385.0,
+ "scale": 1.1,
+ "sign_convention": "Flow out through an edge is positive; water that came in through an edge counts against its volume.",
+ "scaled": false,
+ "basis": "Each edge's flow is read across the edge from the stored depth and velocity, unscaled, and the figures are those readings. The water balance would scale them by 1.1; it was not applied because the edges nearly cancel: the total read out (350 m3) is under 10% of the flow through them in both directions (34,650 m3). That reading runs high on a coarse mesh. The water that came in through an edge is the unscaled reading.",
+ "notes": [
+  "Results are saved every 100 s, so the true peak may fall up to 50 s either side of the time shown and may be slightly higher."
+ ],
+ "frame_spacing_s": 100.0
+}

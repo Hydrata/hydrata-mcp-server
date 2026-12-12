@@ -922,6 +922,40 @@ INLINE_WRITE_PATH = "/projects/{project_id}/input-layers/write/"
 READ_FEATURES_PATH = "/projects/{project_id}/input-layers/{kind}/{tail}features/"
 
 
+def _coords_extent(node, box: list) -> None:
+    """Grow box [minx, miny, maxx, maxy] over every position in a GeoJSON coordinates tree."""
+    if isinstance(node, (list, tuple)) and len(node) >= 2 and all(isinstance(v, (int, float)) for v in node[:2]):
+        x, y = node[0], node[1]
+        box[:] = [min(box[0], x), min(box[1], y), max(box[2], x), max(box[3], y)]
+    elif isinstance(node, (list, tuple)):
+        for child in node:
+            _coords_extent(child, box)
+
+
+async def _stored_extent(summary: dict, project_id: int, kind: str, row_id) -> None:
+    """TASK-5104: set summary['bbox_wgs84'] to the extent of the features Hydrata stored, read back.
+
+    The write reply carries no extent, and GeoNode's layer metadata (what _layer_summary reads) is
+    refreshed later and need not match the stored geometry. The read-back is served in EPSG:4326, so the
+    box is lon/lat whatever CRS the features were sent in. If the read-back fails the box is null with a
+    `bbox_error`, never the metadata's guess.
+    """
+    try:
+        tail = f"{row_id}/" if row_id is not None else ""
+        body = await client.get(READ_FEATURES_PATH.format(project_id=project_id, kind=kind, tail=tail))
+        box = [float("inf"), float("inf"), float("-inf"), float("-inf")]
+        for feature in (body.get("features") or []) if isinstance(body, dict) else []:
+            _coords_extent(((feature or {}).get("geometry") or {}).get("coordinates"), box)
+        if box[0] > box[2]:
+            raise ValueError("the stored layer has no coordinates")
+        summary["bbox_wgs84"] = box
+        summary["bbox_source"] = "stored features, EPSG:4326"
+        summary.pop("bbox_error", None)
+    except Exception as exc:
+        summary["bbox_wgs84"] = None
+        summary["bbox_error"] = f"stored extent not read back: {exc}"
+
+
 @_tool("write_input_layer")
 async def write_input_layer(
     project_id: Annotated[int, "The project ID"],
@@ -1073,6 +1107,7 @@ async def write_input_layer(
     alternate = result.get("dataset_alternate")
     label = kind.replace("_", " ")
     summary = await _layer_summary(alternate)
+    await _stored_extent(summary, project_id, kind, result.get("row_id"))  # TASK-5104
     summary.update(kind=kind, row_id=result.get("row_id"), feature_count=result.get("feature_count"))
     sharing = [sc for sc in (result.get("shared_by_scenarios") or []) if isinstance(sc, dict)]
     share_note = ""

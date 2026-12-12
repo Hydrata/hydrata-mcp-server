@@ -413,3 +413,111 @@ async def test_get_terrain_merge_does_not_relay_the_marked_ground_geometry_extra
     assert data["terrain"]["extrapolated_ground"]["state"] == "flagged"
     assert "geometry" not in data["terrain"]["extrapolated_ground"]
     assert "agent_note" not in data["terrain"]["extrapolated_ground"]
+
+
+# ---- TASK-5150 (epic 5142 W2.2): propose_external_catchment can propose "a hydrograph run" as the basis of its flow ------------------------
+
+EXTERNAL_URL = f"{BASE}/projects/1114/external-catchments/"
+BASIS_REPLY = {
+    "id": 8,
+    "status": "proposed",
+    "area_km2": 268.0,
+    "river": {"name": "Msimbazi River"},
+    "source": {"name": "HydroSHEDS", "version": "v1", "grade": "screening"},
+    "hydrograph_basis": {
+        "network": 41,
+        "network_name": "Towradgi set",
+        "point": "J2",
+        "point_name": "CH0+100-03A-J",
+        "run": 77,
+        "sentence": "Proposed: the flow of this external catchment is the hydrograph of CH0+100-03A-J from HEC-HMS run 77 of Towradgi set. "
+        "It brings no water until a person applies it on the map.",
+    },
+}
+
+
+def _project_1114():
+    respx.get(url__regex=r".*/projects/1114/?$").mock(return_value=httpx.Response(200, json={"base_map": 7}))
+
+
+@respx.mock
+async def test_propose_external_catchment_hydrograph_basis_sends_the_set_and_point_by_name_and_says_a_person_applies_it(
+    _server,
+):
+    route = respx.post(EXTERNAL_URL).mock(return_value=httpx.Response(201, json=BASIS_REPLY))
+    _project_1114()
+    args = {
+        "project_id": 1114,
+        "reach_id": 111,
+        "note": "The Msimbazi is fed by our sub-catchments upstream.",
+        "hydrograph_network_id": 41,
+        "hydrograph_point": "CH0+100-03A-J",
+    }
+    data = _tool_json(await _call_as_caller(_server, "propose_external_catchment", args))
+    assert json.loads(route.calls.last.request.content)["hydrograph"] == {"network": 41, "point": "CH0+100-03A-J"}
+    assert data["outcome"] == "proposed"
+    assert (
+        "CH0+100-03A-J" in data["say_to_user"]
+        and "run 77" in data["say_to_user"]
+        and "Towradgi set" in data["say_to_user"]
+    )
+    assert "person" in data["say_to_user"] and "apply" in data["say_to_user"]
+    assert "own series" not in data["next_step"] or "hydrograph run" in data["next_step"]
+
+
+@respx.mock
+async def test_propose_external_catchment_hydrograph_basis_needs_both_the_set_and_the_point(_server):
+    route = respx.post(EXTERNAL_URL).mock(return_value=httpx.Response(201, json=BASIS_REPLY))
+    _project_1114()
+    args = {"project_id": 1114, "reach_id": 111, "note": "Half a basis.", "hydrograph_network_id": 41}
+    data = _tool_json(await _call_as_caller(_server, "propose_external_catchment", args))
+    assert data["outcome"] == "refused" and not route.called
+    assert "hydrograph_point" in data["say_to_user"] and "both" in data["say_to_user"]
+
+
+@respx.mock
+async def test_propose_external_catchment_hydrograph_basis_a_draft_run_is_refused_by_name_and_nothing_is_proposed(
+    _server,
+):
+    detail = "Draft: run 77 was made before the engineer chose the losses, so it cannot feed an inflow."
+    respx.post(EXTERNAL_URL).mock(
+        return_value=httpx.Response(409, json={"error_code": "draft_losses_not_chosen", "detail": detail})
+    )
+    _project_1114()
+    args = {
+        "project_id": 1114,
+        "reach_id": 111,
+        "note": "Fed by the sub-catchments.",
+        "hydrograph_network_id": 41,
+        "hydrograph_point": "Outlet",
+    }
+    data = _tool_json(await _call_as_caller(_server, "propose_external_catchment", args))
+    assert data["outcome"] == "refused" and data["error_code"] == "draft_losses_not_chosen"
+    assert "Draft" in data["say_to_user"] and "ALREADY" not in data["say_to_user"]
+    assert not data["next_step"].startswith("Do not propose it again")
+    assert "losses" in data["next_step"]
+
+
+@respx.mock
+async def test_propose_external_catchment_hydrograph_basis_an_unknown_point_lists_the_names_to_choose_from(_server):
+    respx.post(EXTERNAL_URL).mock(
+        return_value=httpx.Response(
+            404,
+            json={
+                "error_code": "point_unknown",
+                "detail": "'Nowhere' is not a point of these sub-catchments. Its points: CH0+100-03A-J, Outlet.",
+            },
+        )
+    )
+    _project_1114()
+    args = {
+        "project_id": 1114,
+        "reach_id": 111,
+        "note": "x",
+        "hydrograph_network_id": 41,
+        "hydrograph_point": "Nowhere",
+    }
+    data = _tool_json(await _call_as_caller(_server, "propose_external_catchment", args))
+    assert data["outcome"] == "refused" and data["error_code"] == "point_unknown"
+    assert "CH0+100-03A-J" in data["say_to_user"] or "CH0+100-03A-J" in json.dumps(data["hydrata_reply"])
+    assert "name" in data["next_step"]

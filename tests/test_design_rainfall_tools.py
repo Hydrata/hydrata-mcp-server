@@ -258,3 +258,95 @@ async def test_the_tool_docs_carry_the_arr_coverage_and_say_where_the_ifd_comes_
         doc = tools[name].description
         assert "ARR 2019 covers Australia" in doc and "2016 IFD" in doc and "does not fetch the IFD" in doc, name
     assert "ten temporal patterns per duration are NOT listed" in tools["list_temporal_patterns"].description
+
+
+# ---- TASK-5147 (epic 5142 W1; D3): the IFD datasets the ARR Data Hub gave, and the engineer's choice -------------------------------------
+
+IFD_LIST = json.loads((Path(__file__).resolve().parent / "fixtures" / "ifd_list_towradgi_5147.json").read_text())
+IFD_BUDGET_BYTES = 20_000
+IFD_RECORD = {
+    "id": 9,
+    "fetched_at": "2026-12-11T09:00:00+00:00",
+    "point": {"lat": -34.38, "lon": 150.9},
+    "acknowledged": False,
+}
+
+
+def _ifd_criteria(ifd):
+    return {
+        "minor_aep_pct": 10,
+        "major_aep_pct": 1,
+        "tc_formula": None,
+        "rainfall_table": None,
+        "warnings": [],
+        "design_data": {
+            "present": True,
+            "record": IFD_RECORD,
+            "fetching": False,
+            "fetch_point": None,
+            "last_fetch": None,
+            "ifd": ifd,
+        },
+    }
+
+
+@pytest.fixture
+def _ifd_server(env_vars):
+    return reload_server()
+
+
+@respx.mock
+async def test_ifd_list_size_stays_under_20_kb_for_the_recorded_towradgi_page(_ifd_server):
+    """The doc is hydrata's own ``datahub_ifd.list_doc`` for the recorded 11-12-26 page: 29 datasets (3 default, 2 all, 24 climate change)."""
+    respx.get(CRITERIA).mock(return_value=httpx.Response(200, json=_ifd_criteria({**IFD_LIST, "chosen": None})))
+    respx.get(url__regex=r".*/maps/.*").mock(return_value=httpx.Response(404))
+    data = _tool_json(await _call_as_caller(_ifd_server, "get_design_criteria", {"project_id": 42}))
+    ifd = data["design_data"]["ifd"]
+    assert len(ifd["datasets"]) == 29 and ifd["chosen"] is None
+    size = len(json.dumps(ifd).encode())
+    assert size < IFD_BUDGET_BYTES, size
+    assert len(json.dumps(IFD_LIST).encode()) < IFD_BUDGET_BYTES  # and the API's own list, before the envelope
+
+
+@respx.mock
+async def test_ifd_list_lets_an_agent_explain_each_dataset_and_says_nothing_is_chosen(_ifd_server):
+    respx.get(CRITERIA).mock(return_value=httpx.Response(200, json=_ifd_criteria({**IFD_LIST, "chosen": None})))
+    respx.get(url__regex=r".*/maps/.*").mock(return_value=httpx.Response(404))
+    data = _tool_json(await _call_as_caller(_ifd_server, "get_design_criteria", {"project_id": 42}))
+    ifd = data["design_data"]["ifd"]
+    illawarra = next(d for d in ifd["datasets"] if d["key"] == "all:illawarra-ifd-depths")
+    assert "Illawarra IFD Depths" in illawarra["name"] and illawarra["version"] == "2020_v1"
+    assert "Wollongong City Council" in ifd["descriptions"][illawarra["description"]]
+    assert (
+        ifd["grids"][next(d for d in ifd["datasets"] if d["key"] == "all:bom-ifd-depths")["grid"]]["aeps_pct"][2]
+        == 39.35
+    )
+    assert "Only the engineer chooses" in ifd["rule"] and "nothing is preselected" in ifd["rule"]
+    assert "not chosen one" in data["say_to_user"] or "has not chosen" in json.dumps(data)
+
+
+@respx.mock
+async def test_ifd_list_shows_the_choice_with_its_label(_ifd_server):
+    chosen = {
+        "dataset": "all:illawarra-ifd-depths",
+        "label": "ARR Data Hub: Illawarra IFD Depths, fetched 11-12-26",
+        "record": 9,
+        "idf_table_id": 3,
+        "chosen_at": "2026-12-11T10:00:00+00:00",
+        "chosen_by": "ann",
+        "from_newest_record": True,
+    }
+    respx.get(CRITERIA).mock(return_value=httpx.Response(200, json=_ifd_criteria({**IFD_LIST, "chosen": chosen})))
+    respx.get(url__regex=r".*/maps/.*").mock(return_value=httpx.Response(404))
+    data = _tool_json(await _call_as_caller(_ifd_server, "get_design_criteria", {"project_id": 42}))
+    got = data["design_data"]["ifd"]["chosen"]
+    assert "Illawarra IFD Depths, fetched 11-12-26" in got["label"] and got["chosen_by"] == "ann"
+    assert "Illawarra IFD Depths, fetched 11-12-26" in data["say_to_user"]
+
+
+@respx.mock
+async def test_ifd_list_is_absent_for_a_hydrata_without_it(_ifd_server):
+    respx.get(CRITERIA).mock(return_value=httpx.Response(200, json=_ifd_criteria(None)))
+    respx.get(url__regex=r".*/maps/.*").mock(return_value=httpx.Response(404))
+    data = _tool_json(await _call_as_caller(_ifd_server, "get_design_criteria", {"project_id": 42}))
+    assert data["design_data"]["ifd"] is None

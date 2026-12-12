@@ -6,9 +6,9 @@ create_sub_catchments  - divides a High resolution line's catchments into sub-ca
                          value), which the agent states before it divides. An old coarse result is refused with the
                          engine's sentence ('High res only', D20). A terrain too large for the web server is done on cloud
                          compute: the answer is 'creating', and get_sub_catchments waits for it.
-get_sub_catchments     - the sets of a line, or one set read compactly: nodes, sub-catchments, reaches and their facts (each
-                         fact's definition, unit and source once, in `fact_definitions`), the 'can share water' notes, the
-                         dragged boundaries and the proposals waiting for a person, and the marks ('The line has run again
+get_sub_catchments     - the sets of a line, or one set read compactly: nodes, sub-catchments and reaches by name and position; their
+                         facts and notes (each fact's definition, unit and source once, in `fact_definitions`; the 'can share
+                         water' notes with their ids) come one sub-catchment at a time from detail_of; the dragged boundaries and the proposals waiting for a person, and the marks ('The line has run again
                          since these were created.', 'Culverts have changed since these were created.'). Shapes stay on the
                          map; streams_of (W12.9, TASK-4575) gives the streams a divide goes on, as the map draws them.
 edit_sub_catchments    - divide a sub-catchment, merge two, move a node, add a forced point, or undo a dragged boundary, on
@@ -37,6 +37,7 @@ internal names (the 'v2-catchment-network-*' routes, process type network_cut) a
 """
 
 import json
+import re
 from typing import Annotated, Literal
 
 from fastmcp.exceptions import ToolError
@@ -375,6 +376,7 @@ def _version(version, full=True, definitions=None, shapes_of=()) -> dict | None:
                 k: link.get(k)
                 for k in ("id", "kind", "from_node", "to_node", "from_outside", "to_outside", "line_link_id")
             },
+            **({"name": _data(link["name"])} if link.get("name") else {}),  # a reach or diversion by its 5148 name
             "facts": _compact_facts(link.get("facts"), definitions),
         }
         for link in version.get("links") or []
@@ -409,8 +411,86 @@ def _job(job) -> dict | None:
     return {k: job.get(k) for k in ("state", "runs_on", "sentence", "saved_version")}
 
 
-def _set(doc: dict, full=True, shapes_of=()) -> dict:
-    """One set of sub-catchments as an agent reads it (with the outlines of the sub-catchments ``shapes_of`` only)."""
+def _bare(value) -> str:
+    """A name without the untrusted-data wrapper, lower-cased, to match what an agent typed."""
+    return re.sub(r"</?untrusted-data>", "", str(value)).strip().lower()
+
+
+def _same_id(a, b) -> bool:
+    return a is not None and _bare(a) == _bare(b)
+
+
+def _summary(version: dict) -> dict:
+    """TASK-5151: the version cut to what an agent needs to find its way: each element's id, name, position and
+    drains-to. Facts, notes and reach facts come one element at a time (``detail_of``)."""
+    out = dict(version)
+    out["nodes"] = [
+        {k: n[k] for k in ("id", "kind", "name", "lon", "lat", "diverted_to", "culvert") if k in n}
+        for n in version["nodes"]
+    ]
+    keep = ("id", "name", "provisional", "label", "drains_to", "drains_to_node", "drains_to_outside", "area_ha")
+    out["sub_catchments"] = [
+        {
+            **{k: s[k] for k in keep if s.get(k) is not None},
+            "label_point": s.get("label_point"),
+            "notes": len(s.get("notes") or []),
+            **({"outline": s["outline"]} if "outline" in s else {}),
+        }
+        for s in version["sub_catchments"]
+    ]
+    out["links"] = [
+        {
+            k: link[k]
+            for k in ("id", "kind", "name", "from_node", "to_node", "from_outside", "to_outside")
+            if link.get(k) is not None
+        }
+        for link in version["links"]
+    ]
+    return out
+
+
+def _detail(version: dict, wanted) -> dict:
+    """One sub-catchment in full: its facts and notes, its node's total catchment and the links at that node."""
+    piece = next(
+        (s for s in version["sub_catchments"] if any(_same_id(s.get(k), wanted) for k in ("id", "name", "label"))),
+        None,
+    )
+    if piece is None:
+        names = [str(s.get("name") or s.get("id")) for s in version["sub_catchments"]][:6]
+        raise ToolError(
+            f"No sub-catchment {wanted!r} in this set (for example {', '.join(names)}). Nothing was read: "
+            "give an `id` or `name` from the summary."
+        )
+    node_id = piece.get("drains_to_node", piece.get("drains_to"))
+    node = next((n for n in version["nodes"] if n.get("id") == node_id), None)
+    links = [
+        link for link in version["links"] if node_id is not None and node_id in (link["from_node"], link["to_node"])
+    ]
+    left_out: set = set()
+
+    def unshaped(facts):
+        # a fact that is a line of points (the longest flow path) is a shape: it stays on the map
+        kept = {}
+        for name, value in (facts or {}).items():
+            if isinstance(value, list) and len(value) > 2 and all(isinstance(v, list) for v in value):
+                left_out.add(name)
+            else:
+                kept[name] = value
+        return kept
+
+    piece = {**piece, "facts": unshaped(piece.get("facts"))}
+    node = {**node, "total_catchment": unshaped(node.get("total_catchment"))} if node else node
+    out = {"sub_catchment": piece, "node": node, "links": links}
+    if left_out:
+        out["left_out"] = f"{', '.join(sorted(left_out))}: a line of points; shapes stay on the map."
+    return out
+
+
+def _set(doc: dict, full=True, shapes_of=(), detail_of=None) -> dict:
+    """One set of sub-catchments as an agent reads it (with the outlines of the sub-catchments ``shapes_of`` only).
+
+    TASK-5151: a full read is a SUMMARY (id, name, position, drains-to), so no reply outgrows what an agent can read
+    (the CI test holds both tools under 20 KB on 22 pieces); ``detail_of`` gives one sub-catchment in full."""
     definitions: dict = {}
     out = {
         "sub_catchments_id": doc.get("id"),
@@ -428,8 +508,29 @@ def _set(doc: dict, full=True, shapes_of=()) -> dict:
         "version": _version(doc.get("version"), full, definitions, set(shapes_of or ())),
         "job": _job(doc.get("job")),
     }
+    version = out["version"]
+    if full and isinstance(version, dict) and "sub_catchments" in version:
+        if detail_of is not None:
+            out["detail"] = _detail(version, detail_of)
+            used = set((out["detail"]["sub_catchment"].get("facts") or {})) | set(
+                ((out["detail"]["node"] or {}).get("total_catchment") or {})
+            )
+            for link in out["detail"]["links"]:
+                used |= set(link.get("facts") or {})
+            definitions = {k: v for k, v in definitions.items() if k in used}
+        out["version"] = _summary(version)
+        if detail_of is not None:
+            # one element at a time: the lists are in the summary read, so they are not sent again with a detail
+            for listed in ("nodes", "sub_catchments", "links"):
+                out["version"][listed] = f"{len(version[listed])} (as in the summary read)"
+        out["version"]["summary"] = (
+            f"A summary: {_plural(len(version['sub_catchments']), 'sub-catchment')} with their names, positions and "
+            "where each drains to. Facts, notes and each reach's facts are left out"
+            + (" except for the one asked for (`detail`)" if detail_of is not None else "")
+            + ". Ask for one at a time with get_sub_catchments' detail_of (its `id` or `name`)."
+        )
     if full:
-        out["fact_definitions"] = definitions
+        out["fact_definitions"] = definitions if detail_of is not None else {}
         out["omitted"] = SHAPES_STAY
     return out
 
@@ -676,17 +777,19 @@ async def get_sub_catchments(
         "`streams`): the streams a divide goes on, as the map draws them. Every sub-catchment then says `has_stream` "
         "(false: no stream to divide on; add a forced point instead). At most 10.",
     ] = None,
+    detail_of: Annotated[
+        int | str | None,
+        "With sub_catchments_id: one sub-catchment in full (its `id` or `name`): its facts, its notes with their ids, "
+        "its node's total catchment and the reaches at that node. Without it the read is a summary.",
+    ] = None,
 ) -> str:
-    """Read sub-catchments. Without sub_catchments_id: the project's sets (of one line, with delineation_id), each with its
-    versions. With it: one set, waiting while it is created on cloud compute: its nodes (each with its total catchment's
-    facts; a diverted point says the node its water goes on to, `diverted_to`), sub-catchments (id, label, where its
-    label sits as `label_point`, the node it drains to, area, facts and its 'can share water' notes with their ids),
-    reaches and links with their facts (a diversion's: area arriving, length, fall, slope, drain depth), the dragged
-    boundaries and their state (waiting, in the terrain, kept as drawn), the proposals waiting for a person, and
-    `sentences` to relay (for example 'The line has run again since these were created.', or 'Diversions changed
-    under Catchments. Take the diversions in.', which never holds a confirm). Each fact's unit, definition and source is given
-    once, in `fact_definitions`. Shapes stay on the map, except the outlines you ask for with outlines_of, and the
-    streams a divide goes on with streams_of (aim a divide at one). `timed_out` is normal: read again later. Read-only.
+    """Read sub-catchments. Without sub_catchments_id: the project's sets (one line each, with delineation_id) and their
+    versions. With it: one set, waiting while it is created on cloud compute. The default reply is a summary: each
+    sub-catchment's name, position, where it drains to, and counts of nodes, reaches and links; the dragged boundaries
+    and their state, the proposals waiting for a person, and `sentences` to relay (these never hold a confirm). Facts and
+    notes (with their ids) for one sub-catchment, its node's total catchment and its reaches come from detail_of. Outlines
+    and streams only for the ones you ask for (outlines_of, streams_of). `timed_out` is normal: read again later.
+    Read-only.
     """
     wanted = list(outlines_of or [])
     if len(wanted) > MAX_OUTLINES:
@@ -718,7 +821,7 @@ async def get_sub_catchments(
         fetch, lambda d: not creating(d), timeout_seconds, poll_interval_seconds
     )
     doc = doc if isinstance(doc, dict) else {}
-    result = _set(doc, shapes_of=wanted)
+    result = _set(doc, shapes_of=wanted, detail_of=detail_of)
     job = result.get("job") or {}
     if timed_out:
         outcome = "timed_out"
@@ -801,9 +904,12 @@ async def edit_sub_catchments(
     ] = "forced_point",
     drag_id: Annotated[str | None, "For undo_drag: the dragged boundary's `drag_id`"] = None,
     seq: Annotated[int | None, "For undo: the edit's `seq` (get_sub_catchments, version.hand_edits)"] = None,
-    note_id: Annotated[int | None, "For make_link: the note's id (get_sub_catchments, a sub-catchment's notes)"] = None,
+    note_id: Annotated[
+        int | None, "For make_link: the note's id (get_sub_catchments detail_of, a sub-catchment's notes)"
+    ] = None,
     reason: Annotated[
-        str, "For make_link: one or two sentences the person reads before accepting (what you saw, and why)."
+        str,
+        "For make_link: one or two sentences, 1 to 200 characters, the person reads before accepting (what you saw, and why).",
     ] = "",
     preview: Annotated[
         bool,
@@ -829,7 +935,9 @@ async def edit_sub_catchments(
         return await _take_diversions_in(project_id, sub_catchments_id, preview)
     if kind == "make_link":
         if isinstance(note_id, bool) or not isinstance(note_id, int):
-            raise ToolError("make_link needs note_id (a sub-catchment's note in get_sub_catchments). Nothing was sent.")
+            raise ToolError(
+                "make_link needs note_id (a sub-catchment's note, from get_sub_catchments detail_of). Nothing was sent."
+            )
         payload = {"kind": "make_link", "note_id": note_id, "note": _reason(reason)}
         return await _propose_link(project_id, sub_catchments_id, payload)
     payload: dict = {"kind": kind}
@@ -1063,7 +1171,7 @@ async def propose_sub_catchment_boundary(
     ],
     reason: Annotated[
         str,
-        "One or two sentences the person reads before deciding: what you saw (for example a road or a drain the terrain "
+        "One or two sentences, 1 to 200 characters, the person reads before deciding: what you saw (for example a road or a drain the terrain "
         "does not hold) and why the boundary goes this way.",
     ],
     preview_terrain: Annotated[

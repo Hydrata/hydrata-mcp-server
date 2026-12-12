@@ -353,6 +353,34 @@ async def test_propose_sends_key_value_and_basis_and_says_a_person_must_accept(_
 
 
 @respx.mock
+async def test_propose_says_the_reach_by_its_name_and_never_by_its_key(_server):
+    """TASK-5148 (D15): the sentence a person reads names the reach; the key reach:R3 is only what is sent."""
+    made = {
+        **PROPOSED_REACH["proposal"],
+        "id": 6,
+        "status": "proposed",
+        "key": "reach:R3",
+        "element_name": "CH0+100-03A-R",
+    }
+    route = respx.post(PROPOSALS).mock(return_value=httpx.Response(201, json=made))
+    data = _tool_json(
+        await _call_as_caller(
+            _server,
+            "propose_hydrograph_value",
+            {
+                "project_id": 42,
+                "sub_catchments_id": 1,
+                "key": "reach:R3",
+                "value": {"speed": 2.0},
+                "basis": "Measured 2 m/s",
+            },
+        )
+    )
+    assert _body(route)["key"] == "reach:R3"
+    assert "CH0+100-03A-R" in data["say_to_user"] and "R3" not in data["say_to_user"]
+
+
+@respx.mock
 async def test_propose_without_a_basis_is_refused_before_anything_is_sent(_server):
     route = respx.post(PROPOSALS).mock(return_value=httpx.Response(201, json={}))
     for basis in ("", "   "):
@@ -511,6 +539,97 @@ async def test_preview_gives_the_run_count_and_formula_at_no_cost_and_names_no_s
     assert "storm" not in data["say_to_user"].lower() and "rule" not in data  # no accept rule on a preview
 
 
+READINESS_DOC = {
+    **PREVIEW_DOC,
+    "run_count": None,
+    "counted": False,
+    "why_not_counted": {"code": "ifd_not_chosen", "params": {}, "detail": "No IFD dataset has been chosen."},
+    "readiness": {
+        "ready": False,
+        "blocking": ["ifd_dataset"],
+        "draft_if_run": True,
+        "network": 7,
+        "version": 2,
+        "note": "A request is refused only for the blocking items listed here.",
+        "items": [
+            {
+                "order": 1,
+                "key": "ifd_dataset",
+                "state": "open",
+                "blocks_run": True,
+                "who": "engineer",
+                "where": "Design rainfall panel, Source tab",
+                "say": "No IFD dataset has been chosen.",
+                "refusal_code": "ifd_not_chosen",
+            },
+            {
+                "order": 2,
+                "key": "datahub_fetch",
+                "state": "open",
+                "blocks_run": False,
+                "who": "engineer",
+                "where": "Design rainfall panel, Source tab",
+                "say": "Present but not acknowledged.",
+                "acknowledged": False,
+            },
+            {
+                "order": 3,
+                "key": "sub_catchments",
+                "state": "done",
+                "blocks_run": False,
+                "who": "engineer",
+                "where": "Sub-catchments panel",
+                "say": "Version 2 is confirmed.",
+            },
+            {
+                "order": 5,
+                "key": "land_cover",
+                "state": "open",
+                "blocks_run": False,
+                "who": "engineer",
+                "where": "Land use panel",
+                "say": "66 land-use values not accepted.",
+                "unaccepted_count": 66,
+                "unaccepted_examples": [{"element": "S1", "field": "cn"}],
+            },
+        ],
+    },
+}
+
+
+@respx.mock
+async def test_preview_readiness_lists_what_is_missing_in_order_and_says_the_first_thing_to_clear(_server):
+    route = respx.post(PREVIEW).mock(return_value=httpx.Response(200, json=READINESS_DOC))
+    data = _tool_json(
+        await _call_as_caller(
+            _server,
+            "preview_hydrograph_run",
+            {"project_id": 42, "aep_pcts": [1], "durations_min": [60], "sub_catchments_id": 7},
+        )
+    )
+    assert _body(route)["network"] == 7 and "version" not in _body(route)
+    assert data["event_count"] is None and data["counted"] is False and data["ready"] is False
+    assert [i["key"] for i in data["readiness"]] == ["ifd_dataset", "datahub_fetch", "sub_catchments", "land_cover"]
+    assert data["readiness"][0]["blocks_run"] is True and data["readiness"][0]["who"] == "engineer"
+    say = data["say_to_user"]
+    assert "No IFD dataset has been chosen" in say and "Design rainfall panel" in say and "Draft" in say
+    assert "Say the count" not in say and "0 events" not in say  # nothing was counted: no count to say
+
+
+@respx.mock
+async def test_preview_readiness_a_counted_preview_carries_the_list_and_still_says_the_count(_server):
+    doc = {**PREVIEW_DOC, "counted": True, "readiness": {**READINESS_DOC["readiness"], "ready": True, "blocking": []}}
+    doc["readiness"]["items"] = [dict(i, blocks_run=False) for i in doc["readiness"]["items"]]
+    respx.post(PREVIEW).mock(return_value=httpx.Response(200, json=doc))
+    data = _tool_json(
+        await _call_as_caller(
+            _server, "preview_hydrograph_run", {"project_id": 42, "aep_pcts": [1], "durations_min": [60, 120]}
+        )
+    )
+    assert data["ready"] is True and "20 events" in data["say_to_user"] and "Draft" in data["say_to_user"]
+    assert [i["key"] for i in data["readiness"]][0] == "ifd_dataset"
+
+
 @respx.mock
 async def test_preview_passes_arf_only_when_given(_server):
     route = respx.post(PREVIEW).mock(return_value=httpx.Response(200, json=PREVIEW_DOC))
@@ -662,7 +781,7 @@ async def test_tool_texts_use_the_glossary_words_events_not_storms_and_never_num
     mine = {
         t.name: t for t in await _server.mcp.list_tools() if "hydrograph" in t.name and t.name != "get_flow_hydrograph"
     }
-    assert len(mine) == 6
+    assert len(mine) == 7
     for name, tool in mine.items():
         text = f"{tool.description} {json.dumps(tool.parameters)}"
         assert "HEC" not in text.upper().replace("CHECK", ""), name
@@ -754,3 +873,400 @@ async def test_propose_takes_a_table_rule_as_a_list_of_pairs(_server):
     )
     assert not result.get("isError"), result
     assert _body(route)["value"] == {"kind": "table", "table": [[0, 0], [10, 5]]}
+
+
+# ---- TASK-5146 (epic 5142, D5): the engineer chooses land cover, Tc formula and losses; the agent proposes with a basis ----------------
+CHOICES = {
+    "land_cover_source": {
+        "key": "land_cover_source",
+        "chosen": False,
+        "value": None,
+        "state": "not_chosen",
+        "options": {"covers_the_site": True, "sources": [{"key": "dea_landcover", "name": "DEA Land Cover"}]},
+    },
+    "tc_formula": {
+        "key": "tc_formula",
+        "chosen": True,
+        "value": "kirpich",
+        "state": "chosen",
+        "options": {"formulas": []},
+    },
+    "losses": {
+        "key": "losses",
+        "chosen": False,
+        "value": None,
+        "state": "not_chosen",
+        "options": {
+            "starting_point": {"il_mm": 27.0, "cl_mm_h": 4.5},
+            "nsw_continuing_loss_factor": {"factor": 0.4, "cl_mm_h": 1.8},
+        },
+    },
+}
+
+
+@respx.mock
+async def test_settings_shows_the_choices_and_says_which_the_engineer_has_not_made_land_cover_and_losses(_server):
+    respx.get(SETTINGS).mock(return_value=httpx.Response(200, json={**SETTINGS_DOC, "choices": CHOICES}))
+    data = _tool_json(
+        await _call_as_caller(_server, "get_hydrograph_settings", {"project_id": 42, "sub_catchments_id": 1})
+    )
+    assert data["choices"]["losses"]["options"]["nsw_continuing_loss_factor"]["factor"] == 0.4
+    assert "Not chosen by the engineer: land_cover_source, losses" in data["say_to_user"]
+    assert "Never pick one for them" in data["say_to_user"]
+
+
+@respx.mock
+async def test_settings_says_nothing_is_open_when_the_tc_formula_land_cover_and_losses_are_all_chosen(_server):
+    done = {k: {**v, "chosen": True} for k, v in CHOICES.items()}
+    respx.get(SETTINGS).mock(return_value=httpx.Response(200, json={**SETTINGS_DOC, "choices": done}))
+    data = _tool_json(
+        await _call_as_caller(_server, "get_hydrograph_settings", {"project_id": 42, "sub_catchments_id": 1})
+    )
+    assert "Land cover, Tc formula and losses are chosen." in data["say_to_user"]
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "key,value,basis",
+    [
+        ("land_cover_source", "dea_landcover", "Covers the site at 30 m"),
+        ("tc_formula", "kirpich", "Channelised flow path, slope known"),
+        ("losses", {"initial_loss_mm": 27.0, "continuing_loss_mm_h": 1.8}, "Data Hub row with the NSW 0.4 factor"),
+    ],
+)
+async def test_propose_land_cover_tc_formula_and_losses_send_the_key_value_and_basis_and_change_nothing(
+    _server, key, value, basis
+):
+    made = {"id": 9, "key": key, "status": "proposed", "value": value, "from": None, "basis": basis}
+    route = respx.post(PROPOSALS).mock(return_value=httpx.Response(201, json=made))
+    data = _tool_json(
+        await _call_as_caller(
+            _server,
+            "propose_hydrograph_value",
+            {"project_id": 42, "sub_catchments_id": 1, "key": key, "value": value, "basis": basis},
+        )
+    )
+    assert _body(route) == {"key": key, "value": value, "basis": basis}
+    assert (
+        data["outcome"] == "proposed"
+        and data["status"] == "waiting"
+        and "Nothing has changed yet" in data["say_to_user"]
+    )
+
+
+@respx.mock
+async def test_propose_a_tc_formula_without_a_basis_is_refused_before_anything_is_sent_and_a_refusal_is_told_by_name(
+    _server,
+):
+    route = respx.post(PROPOSALS).mock(return_value=httpx.Response(201, json={}))
+    result = await _call_as_caller(
+        _server,
+        "propose_hydrograph_value",
+        {"project_id": 42, "sub_catchments_id": 1, "key": "tc_formula", "value": "kirpich", "basis": " "},
+    )
+    assert result["isError"] is True and not route.called
+    refusal = {
+        "code": "source_not_covering",
+        "params": {"key": "nlcd_2021"},
+        "detail": "That land-cover source does not cover the site.",
+        "error_code": "SOURCE_NOT_COVERING",
+    }
+    respx.post(PROPOSALS).mock(return_value=httpx.Response(409, json=refusal))
+    data = _tool_json(
+        await _call_as_caller(
+            _server,
+            "propose_hydrograph_value",
+            {"project_id": 42, "sub_catchments_id": 1, "key": "land_cover_source", "value": "nlcd_2021", "basis": "x"},
+        )
+    )
+    assert data["outcome"] == "refused" and data["code"] == "source_not_covering" and "cannot accept" in data["rule"]
+
+
+# ---- TASK-5149 (epic 5142): propose an inflow link from a point; read one point's series; the map route ---------------------------------
+
+LINKS = f"{BASE}/projects/42/inflow-links/"
+LOCATIONS = f"{BASE}/projects/42/inflow-locations/"
+PROPOSED_LINK = {
+    "id": 9,
+    "network": 1,
+    "point": "J2",
+    "point_name": "CH0+100-03A-J",
+    "point_kind": "junction",
+    "inflow": 3,
+    "feature_id": "inf_1_north.1",
+    "location_name": "North inflow",
+    "status": "not_accepted",
+    "accepted": False,
+    "proposed_by_agent": True,
+    "scenario": {"id": 5, "name": "Towradgi 1% AEP", "inflow": 3, "duration_s": 7200, "event": 12},
+    "series": {"name": "1pct_60min_tp3_J2", "display_name": "1%AEP 60min TP3 CH0+100-03A-J", "run": 10, "usable": True},
+    "checks": [
+        {
+            "id": "time_base",
+            "status": "warn",
+            "code": "time_base_shifted",
+            "detail": "Hydrograph starts 2031-03-15T12:00:00Z · shifted +1 h",
+            "params": {},
+        },
+        {
+            "id": "run_length",
+            "status": "ok",
+            "code": "run_length_ok",
+            "detail": "Towradgi ends later · 100 % of the volume is inside",
+        },
+        {"id": "counted_twice", "status": "ok", "code": "counted_once", "detail": "Nothing here is counted twice."},
+        {"id": "draft", "status": "ok", "code": "accepted_inputs", "detail": "Run 10 used accepted values only."},
+    ],
+}
+
+
+@respx.mock
+async def test_propose_inflow_by_the_points_name_returns_the_four_checks_and_says_a_person_accepts_on_the_map(_server):
+    route = respx.post(LINKS).mock(return_value=httpx.Response(201, json=PROPOSED_LINK))
+    respx.get(f"{BASE}/projects/42/").mock(return_value=httpx.Response(200, json={"id": 42, "base_map": 7}))
+    data = _tool_json(
+        await _call_as_caller(
+            _server,
+            "propose_inflow_link",
+            {
+                "project_id": 42,
+                "sub_catchments_id": 1,
+                "point": "CH0+100-03A-J",
+                "inflow_id": 3,
+                "feature_id": "inf_1_north.1",
+                "scenario_id": 5,
+            },
+        )
+    )
+    assert _body(route) == {
+        "network": 1,
+        "point": "CH0+100-03A-J",
+        "inflow": 3,
+        "feature_id": "inf_1_north.1",
+        "scenario": 5,
+    }
+    assert data["outcome"] == "proposed" and data["status"] == "waiting" and data["link"]["id"] == 9
+    assert [c["id"] for c in data["checks"]] == ["time_base", "run_length", "counted_twice", "draft"]
+    assert "shifted +1 h" in data["say_to_user"] and "a person must accept it on the map" in data["say_to_user"]
+    assert "Use as ANUGA inflow" in data["map_route"] and data["ui_url"].endswith("/catalogue/#/map/7?panel=hydrology")
+    assert "cannot accept" in data["rule"]
+
+
+CLOSING = {
+    "added": True,
+    "sentence": "A closing 0 row was added one step (5 min) after the last value, because the tail had fallen to 1 % of the peak "
+    "(0.1 of 10 m3/s), at most 2 %.",
+}
+
+
+@respx.mock
+async def test_propose_inflow_says_the_closing_zero_row_as_a_fact_and_says_nothing_when_none_was_added(_server):
+    args = {
+        "project_id": 42,
+        "sub_catchments_id": 1,
+        "point": "J2",
+        "inflow_id": 3,
+        "feature_id": "f.1",
+        "scenario_id": 5,
+    }
+    respx.get(f"{BASE}/projects/42/").mock(return_value=httpx.Response(200, json={"id": 42, "base_map": 7}))
+    closed = {**PROPOSED_LINK, "series": {**PROPOSED_LINK["series"], "closing_zero": CLOSING}}
+    respx.post(LINKS).mock(return_value=httpx.Response(201, json=closed))
+    data = _tool_json(await _call_as_caller(_server, "propose_inflow_link", args))
+    assert CLOSING["sentence"] in data["say_to_user"] and data["series"]["closing_zero"]["added"] is True
+    plain = {**PROPOSED_LINK, "series": {**PROPOSED_LINK["series"], "closing_zero": None}}
+    respx.post(LINKS).mock(return_value=httpx.Response(201, json=plain))
+    data = _tool_json(await _call_as_caller(_server, "propose_inflow_link", args))
+    assert "closing 0 row" not in data["say_to_user"] and data["series"]["closing_zero"] is None
+
+
+@respx.mock
+async def test_propose_inflow_without_a_scenario_carries_the_four_checks_two_of_them_not_checked(_server):
+    not_checked = [
+        {
+            "id": i,
+            "status": "not_checked",
+            "state": "not_checked",
+            "reason": "no scenario given",
+            "code": "not_checked",
+            "detail": "x",
+        }
+        for i in ("time_base", "run_length")
+    ]
+    plain = {k: v for k, v in PROPOSED_LINK.items() if k not in ("scenario", "checks", "series")} | {
+        "scenario": None,
+        "series": {"unavailable": {"code": "scenario_required", "detail": "Say a scenario."}},
+        "checks": [
+            *not_checked,
+            {"id": "counted_twice", "status": "ok", "code": "counted_once", "detail": "Nothing here is counted twice."},
+            {"id": "draft", "status": "ok", "code": "accepted_inputs", "detail": "Run 10 used accepted values only."},
+        ],
+    }
+    respx.post(LINKS).mock(return_value=httpx.Response(201, json=plain))
+    respx.get(f"{BASE}/projects/42/").mock(return_value=httpx.Response(200, json={"id": 42, "base_map": 7}))
+    args = {"project_id": 42, "sub_catchments_id": 1, "point": "J2", "inflow_id": 3, "feature_id": "f.1"}
+    data = _tool_json(await _call_as_caller(_server, "propose_inflow_link", args))
+    by_id = {c["id"]: c for c in data["checks"]}
+    assert set(by_id) == {"time_base", "run_length", "counted_twice", "draft"}
+    assert all(
+        (by_id[i]["state"], by_id[i]["reason"]) == ("not_checked", "no scenario given")
+        for i in ("time_base", "run_length")
+    )
+
+
+@respx.mock
+async def test_propose_inflow_without_a_location_lists_the_inflow_locations_and_posts_nothing(_server):
+    route = respx.post(LINKS).mock(return_value=httpx.Response(201, json=PROPOSED_LINK))
+    respx.get(LOCATIONS).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "project": 42,
+                "locations": [{"inflow": 3, "feature_id": "inf_1_north.1", "name": "North inflow", "link": None}],
+            },
+        )
+    )
+    data = _tool_json(
+        await _call_as_caller(
+            _server, "propose_inflow_link", {"project_id": 42, "sub_catchments_id": 1, "point": "CH0+100-03A-J"}
+        )
+    )
+    assert (
+        data["outcome"] == "choose_a_location"
+        and data["locations"][0]["feature_id"] == "inf_1_north.1"
+        and not route.called
+    )
+
+
+@respx.mock
+async def test_propose_inflow_on_a_draft_hydrograph_run_is_refused_by_name(_server):
+    refusal = {
+        "code": "draft_fetch_not_acknowledged",
+        "params": {"run": 10, "draft": True},
+        "detail": "Draft: run 10 stands on an ARR Data Hub fetch the engineer has not acknowledged, so it cannot feed an inflow.",
+        "error_code": "DRAFT_FETCH_NOT_ACKNOWLEDGED",
+    }
+    respx.post(LINKS).mock(return_value=httpx.Response(409, json=refusal))
+    data = _tool_json(
+        await _call_as_caller(
+            _server,
+            "propose_inflow_link",
+            {"project_id": 42, "sub_catchments_id": 1, "point": "J2", "inflow_id": 3, "feature_id": "inf_1_north.1"},
+        )
+    )
+    assert (
+        data["outcome"] == "refused"
+        and data["code"] == "draft_fetch_not_acknowledged"
+        and "cannot feed an inflow" in json.dumps(data)
+    )
+
+
+SERIES_HEAD = {
+    "run": 10,
+    "point": "J2",
+    "point_name": "CH0+100-03A-J",
+    "duration_min": 60,
+    "pattern": 3,
+    "is_design": True,
+    "units": "m3/s",
+    "step_s": 300,
+    "start_utc": "2031-03-15T12:00:00+00:00",
+    "peak": 39.1,
+    "time_of_peak": "2031-03-15T12:50:00+00:00",
+    "draft": False,
+    "draft_reasons": [],
+}
+
+
+@respx.mock
+async def test_series_of_one_point_and_event_is_values_only_and_the_91_rows_fit_whole(_server):
+    values = [round(i * 0.4321, 3) for i in range(91)]
+    route = respx.get(f"{RUNS}10/series/").mock(
+        return_value=httpx.Response(200, json={**SERIES_HEAD, "count": 91, "values": values})
+    )
+    result = await _call_as_caller(
+        _server, "get_hydrograph_series", {"project_id": 42, "run_id": 10, "point": "CH0+100-03A-J", "duration_min": 60}
+    )
+    data = _tool_json(result)
+    assert dict(route.calls[0].request.url.params) == {"point": "CH0+100-03A-J", "duration": "60"}
+    assert (
+        data["values"] == values
+        and data["next_offset"] is None
+        and data["step_s"] == 300
+        and "91 values" in data["say_to_user"]
+    )
+    assert len(result["content"][0]["text"].encode()) < 20_000
+
+
+@respx.mock
+async def test_series_read_says_a_closing_zero_row_follows_when_linked_and_nothing_when_the_tail_is_flat_to_zero(
+    _server,
+):
+    said = {
+        "added": False,
+        "sentence": "These values are as the run kept them; an inflow link made from them gets a closing 0 row added.",
+    }
+    respx.get(f"{RUNS}10/series/").mock(
+        return_value=httpx.Response(200, json={**SERIES_HEAD, "count": 3, "values": [0, 5, 0.1], "closing_zero": said})
+    )
+    args = {"project_id": 42, "run_id": 10, "point": "J2", "duration_min": 60}
+    data = _tool_json(await _call_as_caller(_server, "get_hydrograph_series", args))
+    assert said["sentence"] in data["say_to_user"] and data["closing_zero"]["added"] is False
+    respx.get(f"{RUNS}10/series/").mock(
+        return_value=httpx.Response(200, json={**SERIES_HEAD, "count": 3, "values": [0, 5, 0], "closing_zero": None})
+    )
+    assert (
+        "closing 0 row" not in _tool_json(await _call_as_caller(_server, "get_hydrograph_series", args))["say_to_user"]
+    )
+
+
+@respx.mock
+async def test_series_size_a_long_series_comes_in_pages_each_under_20_kb(_server):
+    values = [round(i * 0.123457, 3) for i in range(6000)]
+    respx.get(f"{RUNS}10/series/").mock(
+        return_value=httpx.Response(200, json={**SERIES_HEAD, "count": 6000, "values": values})
+    )
+    seen, offset = [], 0
+    while offset is not None:
+        result = await _call_as_caller(
+            _server,
+            "get_hydrograph_series",
+            {"project_id": 42, "run_id": 10, "point": "J2", "duration_min": 60, "offset": offset},
+        )
+        assert len(result["content"][0]["text"].encode()) < 20_000
+        data = _tool_json(result)
+        seen += data["values"]
+        offset = data["next_offset"]
+        assert data["returned"] == len(data["values"]) > 0
+    assert seen == values
+
+
+@respx.mock
+async def test_series_of_a_draft_run_says_so(_server):
+    respx.get(f"{RUNS}10/series/").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                **SERIES_HEAD,
+                "draft": True,
+                "draft_reasons": [{"code": "losses_not_chosen"}],
+                "count": 2,
+                "values": [0.0, 1.0],
+            },
+        )
+    )
+    data = _tool_json(
+        await _call_as_caller(
+            _server, "get_hydrograph_series", {"project_id": 42, "run_id": 10, "point": "J2", "duration_min": 60}
+        )
+    )
+    assert data["draft"] is True and "Draft run" in data["say_to_user"]
+
+
+@respx.mock
+async def test_get_hydrograph_run_names_the_map_route_for_an_inflow(_server):
+    respx.get(f"{RUNS}10/").mock(return_value=httpx.Response(200, json=_ensemble_run()))
+    respx.get(f"{BASE}/projects/42/").mock(return_value=httpx.Response(200, json={"id": 42, "base_map": 7}))
+    data = _tool_json(await _call_as_caller(_server, "get_hydrograph_run", {"project_id": 42, "run_id": 10}))
+    assert "Use as ANUGA inflow" in data["map_route"] and data["ui_url"].endswith("?panel=hydrology")
+    assert "propose_inflow_link" in data["say_to_user"]
