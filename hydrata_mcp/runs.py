@@ -731,7 +731,7 @@ async def _edge_flows_summary(run_id) -> dict:
     out = total.get("out_by_difference_m3")
     if scaled and isinstance(scale, (int, float)) and isinstance(out, (int, float)):
         note += (
-            f"Every edge figure was multiplied by {scale:g} so that the edges add up to the {out:,.0f} m3 that left "
+            f"Every edge's volume out and peak out was multiplied by {scale:g} so that the edges add up to the {out:,.0f} m3 that left "
             "the model on the water balance (rain + inflow minus the water left); the raw reading across each edge "
             "is given beside it. "
         )
