@@ -1270,3 +1270,20 @@ async def test_get_hydrograph_run_names_the_map_route_for_an_inflow(_server):
     data = _tool_json(await _call_as_caller(_server, "get_hydrograph_run", {"project_id": 42, "run_id": 10}))
     assert "Use as ANUGA inflow" in data["map_route"] and data["ui_url"].endswith("?panel=hydrology")
     assert "propose_inflow_link" in data["say_to_user"]
+
+
+async def test_the_no_event_refusal_says_where_the_engineer_chooses_the_event_and_the_agent_never_sets_it(_server):
+    from hydrata_mcp import hydrographs
+
+    body = {"code": "scenario_has_no_event", "params": {"scenario": 7}, "detail": "This scenario has no event yet."}
+    out = json.loads(hydrographs.refusal_text(body, 409, "the inflow link"))
+    assert out["code"] == "scenario_has_no_event"
+    assert "Use for this scenario" in out["say_to_user"] and "event switcher" in out["say_to_user"]
+    assert "never set" in out["say_to_user"] or "cannot set" in out["say_to_user"]
+    assert "critical duration and pattern" in out["next_step"]
+
+
+async def test_propose_inflow_says_the_scenario_needs_an_event_chosen_on_the_event_switcher():
+    from hydrata_mcp import hydrographs
+
+    assert "Use for this scenario" in hydrographs.EVENT_RULE and "event switcher" in hydrographs.EVENT_RULE

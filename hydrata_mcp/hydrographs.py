@@ -60,6 +60,11 @@ INFLOW_RULE = (
     "An agent proposes an inflow link and a person accepts it on the map (Hydrology, the line's Apply step, Use as ANUGA "
     "inflow). You cannot accept, change or remove one. Never copy a series by hand: the platform writes it from the run."
 )
+EVENT_RULE = (
+    "A scenario needs an event before a link can carry a hydrograph. The engineer chooses it on the map's event switcher "
+    '(Hydrology, Events): click the event, then "Use for this scenario". You cannot set it. Name the event you recommend '
+    "(its critical duration and pattern) and say the engineer chooses."
+)
 MAX_EVENTS_SHOWN = 200
 LOCATIONS_SAID = 5
 OUTLET = "Outlet"
@@ -137,6 +142,11 @@ def refusal_text(body, status, what, *, accept_rule=False):
     if reply.get("code") == "temporal_patterns_missing":  # TASK-5107: the way out exists now
         result["next_step"] = (
             "fetch_design_data, then read design_data in get_design_criteria. The engineer acknowledges the record."
+        )
+    if reply.get("code") == "scenario_has_no_event":  # TASK-5158: the engineer chooses the event; no tool sets it
+        result["say_to_user"] = f"{say} {EVENT_RULE}"
+        result["next_step"] = (
+            'Name the event you recommend (critical duration and pattern); the engineer picks it on the event switcher with "Use for this scenario".'
         )
     if accept_rule:
         result["rule"] = ACCEPT_RULE
@@ -561,6 +571,8 @@ async def propose_inflow_link(
         f"(Hydrology, the line's Apply step, Use as ANUGA inflow). Nothing feeds the model yet. "
         f"{'Say these to the person: ' + ' '.join(_data(str(c.get('detail'))) for c in flagged) if flagged else 'The checks found nothing to say.'}"
     )
+    if scenario_id is None:
+        say += " A link carries the event its scenario uses: " + EVENT_RULE
     if (doc.get("series") or {}).get("unavailable"):
         say += " No checks of a series yet: " + _data(str(doc["series"]["unavailable"].get("detail")))
     say += _closing_zero_sentence((doc.get("series") or {}).get("closing_zero"))
