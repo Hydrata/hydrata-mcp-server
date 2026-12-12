@@ -908,7 +908,8 @@ async def edit_sub_catchments(
         int | None, "For make_link: the note's id (get_sub_catchments detail_of, a sub-catchment's notes)"
     ] = None,
     reason: Annotated[
-        str, "For make_link: one or two sentences the person reads before accepting (what you saw, and why)."
+        str,
+        "For make_link: one or two sentences, 1 to 200 characters, the person reads before accepting (what you saw, and why).",
     ] = "",
     preview: Annotated[
         bool,
@@ -1170,7 +1171,7 @@ async def propose_sub_catchment_boundary(
     ],
     reason: Annotated[
         str,
-        "One or two sentences the person reads before deciding: what you saw (for example a road or a drain the terrain "
+        "One or two sentences, 1 to 200 characters, the person reads before deciding: what you saw (for example a road or a drain the terrain "
         "does not hold) and why the boundary goes this way.",
     ],
     preview_terrain: Annotated[

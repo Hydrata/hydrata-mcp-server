@@ -1394,7 +1394,7 @@
         },
         "reason": {
           "default": "",
-          "description": "For make_link: one or two sentences the person reads before accepting (what you saw, and why).",
+          "description": "For make_link: one or two sentences, 1 to 200 characters, the person reads before accepting (what you saw, and why).",
           "type": "string"
         },
         "seq": {
@@ -3131,7 +3131,7 @@
           "type": "integer"
         },
         "reason": {
-          "description": "One or two sentences the person reads before accepting: what you saw (for example the warning's sentence) and why this fixes it.",
+          "description": "One or two sentences, 1 to 200 characters, the person reads before accepting: what you saw (for example the warning's sentence) and why this fixes it.",
           "type": "string"
         },
         "terrain_id": {
@@ -3437,7 +3437,7 @@
           "type": "integer"
         },
         "reason": {
-          "description": "One or two sentences the person reads before deciding: what you saw (for example a road or a drain the terrain does not hold) and why the boundary goes this way.",
+          "description": "One or two sentences, 1 to 200 characters, the person reads before deciding: what you saw (for example a road or a drain the terrain does not hold) and why the boundary goes this way.",
           "type": "string"
         },
         "sub_catchment_ids": {

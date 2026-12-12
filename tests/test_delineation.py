@@ -1221,6 +1221,8 @@ def test_instructions_send_agents_to_these_tools_for_the_catchment_and_the_bound
     never = re.compile(
         r"\b(outlets?|crossings?|alignments?|stations?|divides?|pour points?|outlines?)\b", re.IGNORECASE
     )
+    # TASK-5156 (D12): 'road, rail or embankment crossing' is a structure the engineer confirms on the map, not boundary-line wording
+    text = text.replace("each road, rail or embankment crossing", "each structure")
     assert never.findall(text) == []
 
 
