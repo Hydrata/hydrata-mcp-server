@@ -214,3 +214,51 @@ async def test_write_input_layer_target_row_default_write_says_which_scenarios_s
 
 async def test_instructions_cover_variants_a_copy_gets_its_own_input_row(_server):
     assert "a copy of a scenario gets its own input row" in _server.mcp.instructions.lower()
+
+
+# TASK-5104: the summary bbox is the extent of the features Hydrata stored (read back), not GeoNode's
+# layer metadata and not the input as sent.
+UTM16N_LINE = {"type": "LineString", "coordinates": [[250215.0, 4266858.0], [256503.0, 4273311.0]]}
+UTM16N_FC = {
+    "type": "FeatureCollection",
+    "crs": {"type": "name", "properties": {"name": "EPSG:32616"}},
+    "features": [{"type": "Feature", "geometry": UTM16N_LINE, "properties": {"name": "Silver Creek"}}],
+}
+STORED_LINE = {"type": "LineString", "coordinates": [[-87.0801, 38.5602], [-87.0102, 38.6199], [-87.0455, 38.5911]]}
+
+
+@respx.mock
+async def test_write_input_layer_bbox_is_the_stored_features_extent_not_the_layer_metadata(_server):
+    respx.post(WRITE).mock(return_value=httpx.Response(201, json=_written("boundary")))
+    # GeoNode's metadata is stale (a world box) and must not be reported.
+    stale = {"type": "Polygon", "coordinates": [[[-180, -90], [180, -90], [180, 90], [-180, 90], [-180, -90]]]}
+    respx.get(f"{ORIGIN}/api/v2/datasets/").mock(
+        return_value=httpx.Response(200, json={"datasets": [{"ll_bbox_polygon": stale}]})
+    )
+    respx.get(f"{BASE}/projects/42/input-layers/boundary/9/features/").mock(
+        return_value=httpx.Response(
+            200, json={"type": "FeatureCollection", "features": [{"type": "Feature", "geometry": STORED_LINE}]}
+        )
+    )
+    respx.get(url__regex=r".*/projects/42/?$").mock(return_value=httpx.Response(200, json={"base_map": 3}))
+    data = _tool_json(
+        await _call_as_caller(
+            _server, "write_input_layer", {"project_id": 42, "kind": "boundary", "features": UTM16N_FC}
+        )
+    )
+    assert data["summary"]["bbox_wgs84"] == [-87.0801, 38.5602, -87.0102, 38.6199]
+    assert data["summary"]["bbox_source"] == "stored features, EPSG:4326"
+
+
+@respx.mock
+async def test_write_input_layer_bbox_is_null_with_an_error_when_the_stored_layer_cannot_be_read_back(_server):
+    respx.post(WRITE).mock(return_value=httpx.Response(201, json=_written("boundary")))
+    respx.get(f"{ORIGIN}/api/v2/datasets/").mock(return_value=httpx.Response(200, json={"datasets": []}))
+    respx.get(f"{BASE}/projects/42/input-layers/boundary/9/features/").mock(return_value=httpx.Response(200, json={}))
+    respx.get(url__regex=r".*/projects/42/?$").mock(return_value=httpx.Response(200, json={"base_map": 3}))
+    data = _tool_json(
+        await _call_as_caller(
+            _server, "write_input_layer", {"project_id": 42, "kind": "boundary", "features": UTM16N_FC}
+        )
+    )
+    assert data["summary"]["bbox_wgs84"] is None and "bbox_error" in data["summary"]
