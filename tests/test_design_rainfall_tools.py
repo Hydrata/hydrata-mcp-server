@@ -359,6 +359,5 @@ async def test_the_coverage_text_and_fetch_design_data_say_the_data_hub_brings_t
     assert "not fetch the IFD" not in design_rainfall.COVERAGE
     assert "the ARR Data Hub fetch brings the IFD datasets for the point" in design_rainfall.COVERAGE
     assert "engineer chooses one on the Design rainfall panel" in design_rainfall.COVERAGE
-    doc = design_criteria.fetch_design_data.__doc__ if hasattr(design_criteria.fetch_design_data, "__doc__") else ""
     src = (Path(design_criteria.__file__)).read_text()
     assert "IFD datasets" in src.split("async def fetch_design_data")[1].split('"""')[1]
