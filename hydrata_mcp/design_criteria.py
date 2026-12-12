@@ -258,9 +258,9 @@ async def get_design_criteria(
 async def fetch_design_data(
     project_id: Annotated[int, "The project ID (Contributor rights or above)"],
 ) -> str:
-    """Fetch the ARR Data Hub record (temporal patterns, storm losses, ARF) for an Australian project, at the centre of its
+    """Fetch the ARR Data Hub record (the IFD datasets for the point, temporal patterns, storm losses, ARF) for an Australian project, at the centre of its
     confirmed sub-catchments. Runs in the background: read `design_data` in get_design_criteria soon after. Each call is a
-    Project History entry and a new record. Only the engineer acknowledges it, on the Design rainfall panel.
+    Project History entry and a new record. Only the engineer acknowledges it and chooses an IFD dataset, on the Design rainfall panel.
     """
     path = f"/projects/{project_id}/design-data/fetch/"
     body, status = await client.post(path, json={}, raise_for_status=False)

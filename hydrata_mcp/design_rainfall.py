@@ -61,8 +61,9 @@ PATTERN_NOTES = {
 }
 COVERAGE = (
     "Where the rainfall comes from: ARR 2019 (Australian Rainfall and Runoff) covers Australia. Its IFD is the Bureau of "
-    "Meteorology 2016 IFD, which a person imports into the project as an IDF table (source key arr_bom_2016); Hydrata does "
-    "not fetch the IFD from the ARR Data Hub. The ARR Data Hub record Hydrata does fetch holds the ten temporal patterns per "
+    "Meteorology 2016 IFD: the ARR Data Hub fetch brings the IFD datasets for the point (fetch_design_data, read in "
+    "get_design_criteria), and the engineer chooses one on the Design rainfall panel; no tool chooses it. A person can also "
+    "import the IFD as a table (source key arr_bom_2016). The same Data Hub record holds the ten temporal patterns per "
     "duration, the storm losses and the ARF parameters (CC BY 4.0; no pre-burst), and a hydrograph run uses them. Outside "
     "Australia there is no ARR: a table is a person's import (NOAA Atlas 14 as noaa_atlas14, or their own CSV) or derived "
     "from the GPEX global surface (3 h and longer), and a hydrograph run uses one pattern. A design storm made here is one "
@@ -158,8 +159,8 @@ async def get_idf_table(
 ) -> str:
     """Read the project's rainfall (IDF) tables, or one: depth (mm) and intensity (mm/hr) by AEP % and duration, the
     grade, source and provenance, whether it is a climate-change variant or written by an agent, and which table the
-    person chose in Design criteria. Read-only. ARR 2019 covers Australia: a person imports its 2016 IFD (Bureau of
-    Meteorology) as a table; Hydrata does not fetch the IFD. Elsewhere a table is a person's import or derived from GPEX
+    person chose in Design criteria. Read-only. ARR 2019 covers Australia (2016 IFD): the ARR Data Hub fetch brings the IFD datasets
+    for the point and the engineer chooses one on the Design rainfall panel. Elsewhere a table is a person's import or derived from GPEX
     (3 h and longer). No tool adds or chooses a table: only a person does, in Hydrata.
     """
     criteria = await _criteria(project_id)
@@ -337,7 +338,7 @@ async def preview_design_storm(
     """Preview a design storm: the table's depth for the AEP and duration, spread by one pattern into a hyetograph
     (mm/hr). Nothing is stored. Say the table (name and source), AEP, duration, total depth and peak. A duration or AEP
     outside the table is refused. It is gross rain (before losses), not an ARR ensemble. Read-only.
-    ARR 2019 covers Australia (2016 IFD; Hydrata does not fetch the IFD).
+    ARR 2019 covers Australia (2016 IFD; the ARR Data Hub fetch brings the IFD datasets for the point).
     """
     table = await client.get(f"/projects/{project_id}/idf-tables/{idf_table_id}/")
     table = table if isinstance(table, dict) else {}
@@ -430,7 +431,7 @@ async def derive_design_storm(
     """Store a design storm as ONE new rainfall series (mm/hr, gross rain) with its provenance, under your agent key, so a
     person reviews it before a build. Preview first and say the table, depth and peak to the person. It attaches to
     nothing: attaching a series to a scenario's rainfall is a person's act. A duration or AEP outside the table is
-    refused. Not an ARR ensemble. ARR 2019 covers Australia (2016 IFD; Hydrata does not fetch the IFD).
+    refused. Not an ARR ensemble. ARR 2019 covers Australia (2016 IFD; the ARR Data Hub fetch brings the IFD datasets for the point).
     """
     table = await client.get(f"/projects/{project_id}/idf-tables/{idf_table_id}/")
     table = table if isinstance(table, dict) else {}
