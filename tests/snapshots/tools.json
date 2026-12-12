@@ -1160,7 +1160,7 @@
       "readOnlyHint": false,
       "title": "Derive a design storm as a rainfall series"
     },
-    "description": "Store a design storm as ONE new rainfall series (mm/hr, gross rain) with its provenance, under your agent key, so a\nperson reviews it before a build. Preview first and say the table, depth and peak to the person. It attaches to\nnothing: attaching a series to a scenario's rainfall is a person's act. A duration or AEP outside the table is\nrefused. Not an ARR ensemble. ARR 2019 covers Australia (2016 IFD; Hydrata does not fetch the IFD).",
+    "description": "Store a design storm as ONE new rainfall series (mm/hr, gross rain) with its provenance, under your agent key, so a\nperson reviews it before a build. Preview first and say the table, depth and peak to the person. It attaches to\nnothing: attaching a series to a scenario's rainfall is a person's act. A duration or AEP outside the table is\nrefused. Not an ARR ensemble. ARR 2019 covers Australia (2016 IFD; the ARR Data Hub fetch brings the IFD datasets for the point).",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -1523,7 +1523,7 @@
       "readOnlyHint": false,
       "title": "Fetch the ARR Data Hub record for a project"
     },
-    "description": "Fetch the ARR Data Hub record (temporal patterns, storm losses, ARF) for an Australian project, at the centre of its\nconfirmed sub-catchments. Runs in the background: read `design_data` in get_design_criteria soon after. Each call is a\nProject History entry and a new record. Only the engineer acknowledges it, on the Design rainfall panel.",
+    "description": "Fetch the ARR Data Hub record (the IFD datasets for the point, temporal patterns, storm losses, ARF) for an Australian project, at the centre of its\nconfirmed sub-catchments. Runs in the background: read `design_data` in get_design_criteria soon after. Each call is a\nProject History entry and a new record. Only the engineer acknowledges it and chooses an IFD dataset, on the Design rainfall panel.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -1890,7 +1890,7 @@
       "readOnlyHint": true,
       "title": "Read the project's rainfall (IDF) tables"
     },
-    "description": "Read the project's rainfall (IDF) tables, or one: depth (mm) and intensity (mm/hr) by AEP % and duration, the\ngrade, source and provenance, whether it is a climate-change variant or written by an agent, and which table the\nperson chose in Design criteria. Read-only. ARR 2019 covers Australia: a person imports its 2016 IFD (Bureau of\nMeteorology) as a table; Hydrata does not fetch the IFD. Elsewhere a table is a person's import or derived from GPEX\n(3 h and longer). No tool adds or chooses a table: only a person does, in Hydrata.",
+    "description": "Read the project's rainfall (IDF) tables, or one: depth (mm) and intensity (mm/hr) by AEP % and duration, the\ngrade, source and provenance, whether it is a climate-change variant or written by an agent, and which table the\nperson chose in Design criteria. Read-only. ARR 2019 covers Australia (2016 IFD): the ARR Data Hub fetch brings the IFD datasets\nfor the point and the engineer chooses one on the Design rainfall panel. Elsewhere a table is a person's import or derived from GPEX\n(3 h and longer). No tool adds or chooses a table: only a person does, in Hydrata.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -2858,7 +2858,7 @@
       "readOnlyHint": true,
       "title": "Preview a design storm"
     },
-    "description": "Preview a design storm: the table's depth for the AEP and duration, spread by one pattern into a hyetograph\n(mm/hr). Nothing is stored. Say the table (name and source), AEP, duration, total depth and peak. A duration or AEP\noutside the table is refused. It is gross rain (before losses), not an ARR ensemble. Read-only.\nARR 2019 covers Australia (2016 IFD; Hydrata does not fetch the IFD).",
+    "description": "Preview a design storm: the table's depth for the AEP and duration, spread by one pattern into a hyetograph\n(mm/hr). Nothing is stored. Say the table (name and source), AEP, duration, total depth and peak. A duration or AEP\noutside the table is refused. It is gross rain (before losses), not an ARR ensemble. Read-only.\nARR 2019 covers Australia (2016 IFD; the ARR Data Hub fetch brings the IFD datasets for the point).",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
