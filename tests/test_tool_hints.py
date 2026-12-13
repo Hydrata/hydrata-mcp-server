@@ -87,6 +87,7 @@ WRITES = {
     "derive_design_storm": False,  # stores ONE new rainfall series, attached to nothing (TASK-4031)
     "merge_terrains": False,  # a new merged terrain; the inputs are kept
     "propose_external_catchment": False,  # a proposal a person accepts; changes nothing by itself (TASK-4908)
+    "start_project_from_line": False,  # estimate_only=true plans and writes nothing; false makes a project and fetches terrain (TASK-5227)
     "extend_terrain_to_catchment": False,  # estimate first; start=true fetches a larger terrain, the old one is kept (TASK-4898)
     "set_levels_datum": False,  # the person's levels datum; the next call overwrites it
     "set_observation_exclusion": False,
@@ -124,10 +125,10 @@ def test_tool_hints_the_three_groups_are_disjoint():
 
 async def test_tool_hints_the_table_names_every_one_of_the_51_tools(_server):
     tools = await _tools(_server)
-    assert len(tools) == 79
+    assert len(tools) == 80
     grouped = READ_ONLY | set(WRITES) | SPENDS_COMPUTE
     assert grouped == set(tools), {"unlisted": sorted(set(tools) - grouped), "stale": sorted(grouped - set(tools))}
-    assert len(READ_ONLY) + len(WRITES) + len(SPENDS_COMPUTE) == 79
+    assert len(READ_ONLY) + len(WRITES) + len(SPENDS_COMPUTE) == 80
 
 
 async def test_tool_hints_read_only_tools_say_read_only_and_not_destructive(_server):
