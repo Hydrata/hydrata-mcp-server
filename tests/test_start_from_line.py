@@ -114,7 +114,7 @@ async def test_estimate_only_returns_the_plan_and_creates_nothing(_server):
     assert data["outcome"] == "estimate" and data["agent_may_start"] is True
     assert data["plan"]["crs"]["epsg"] == "EPSG:32648" and "project_id" not in data
     assert not created.called
-    assert json.loads(est.calls[0].request.content) == {"line": LINE, "source": "auto"}
+    assert json.loads(est.calls[0].request.content) == {"line": LINE, "source": "auto", "levels_datum": "EGM2008"}
     say = data["say_to_user"]
     assert "480 km²" in say and "UTM 48N" in say and "Shall I go ahead?" in say and "no project was made" in say
     assert "estimate_only" in data["next_step"] and "false" in data["next_step"]
@@ -144,6 +144,27 @@ async def test_another_refusal_says_the_servers_sentence(_server):
     data = _tool_json(await _call_as_caller(_server, "start_project_from_line", ARGS))
     assert data["outcome"] == "refused" and data["error_code"] == "OVER_CAP" and "over the cap" in data["say_to_user"]
     assert not created.called
+
+
+@respx.mock
+async def test_a_bad_levels_datum_is_refused_by_the_plan_so_no_project_is_made(_server):
+    """TASK-5231: the server's own check runs on the estimate call, before the empty project exists."""
+    est = respx.post(ESTIMATE).mock(
+        return_value=httpx.Response(
+            400, json={"error_code": "VALIDATION_ERROR", "detail": "levels_datum: not a vertical datum."}
+        )
+    )
+    created = respx.post(PROJECTS).mock(return_value=httpx.Response(201, json={"id": 55}))
+    started = respx.post(url__regex=r".*/start-from-line/$").mock(return_value=httpx.Response(202, json=JOB_FETCHING))
+    data = _tool_json(
+        await _call_as_caller(
+            _server, "start_project_from_line", {**ARGS, "levels_datum": "EPSG:12", "estimate_only": False}
+        )
+    )
+    assert data["outcome"] == "refused" and data["http_status"] == 400
+    assert "levels_datum" in data["say_to_user"] and "no project was made" in data["say_to_user"]
+    assert json.loads(est.calls[0].request.content)["levels_datum"] == "EPSG:12"
+    assert not created.called and not started.called
 
 
 @respx.mock

@@ -2879,7 +2879,11 @@ async def start_project_from_line(
         raise ToolError('line must be a GeoJSON LineString: {"type": "LineString", "coordinates": [[lon, lat], ...]}.')
     wanted = source or "auto"
     body, status = await client.post(
-        START_FROM_LINE_ESTIMATE_PATH, json={"line": line, "source": wanted}, raise_for_status=False
+        # levels_datum rides on the plan: the server checks it with the start's own rule, so a bad one is a 400 here,
+        # before the empty project is made (TASK-5231)
+        START_FROM_LINE_ESTIMATE_PATH,
+        json={"line": line, "source": wanted, "levels_datum": levels},
+        raise_for_status=False,
     )
     if status >= 500:
         raise ToolError(f"Hydrata API returned {status} for POST {START_FROM_LINE_ESTIMATE_PATH}: {str(body)[:300]}")
