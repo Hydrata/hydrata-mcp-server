@@ -233,6 +233,7 @@ mcp = FastMCP(
         "start_simulation. "
         "TERRAIN: never fetch your own terrain where a platform source covers the area. "
         "Call list_terrain_sources, then create_terrain_from_source, then get_terrain. "
+        "With no terrain at all, start_project_from_line (a line, not a DEM; estimate_only=true first) makes the project and fetches the terrain. "
         "If no source covers the site, the user uploads their own DEM in the project map; "
         "you cannot move file bytes (presign_terrain_upload and finalize_terrain_upload are "
         "for a client that can). Ask the user which height datum their levels are in, and "
@@ -409,6 +410,8 @@ TOOL_ANNOTATIONS = {
     # compute and fetches a larger terrain (the old one is kept); cancel stops it and removes only a fetch still in progress.
     "extend_terrain_to_catchment": ("Extend the terrain to the catchment (estimate first)", False, False, False),
     "get_terrain_extension": ("Wait for an extension of the terrain", True, False, True),
+    # TASK-5227 (epic 5223 W2): a new empty project, a terrain fetch and a run from one line; estimate_only=true writes nothing.
+    "start_project_from_line": ("Start a new project from a drawn line (plan first)", False, False, False),
     # TASK-4908: a proposal only; a person accepts it and applies its flow
     "propose_external_catchment": (
         "Propose an external catchment for a river too large to extend to",

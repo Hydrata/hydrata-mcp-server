@@ -180,7 +180,8 @@ def test_instructions_v2_negative_control_the_duration_patterns_have_teeth():
 # TASK-5152 (12-12-26): raised 13023 -> 13169 (+146): one sentence naming where open-edge flows come from and why a drawn-line reading reads high.
 # TASK-5156 (12-12-26): raised 13169 -> 13444 (+275): ask before you build names each road, rail or embankment crossing (D12),
 # and the IFD dataset, land cover, Tc formula and losses are the engineer's to choose; never name a losses source the tools did not give.
-INSTRUCTIONS_LENGTH_CAP = 13444
+# TASK-5227 (13-12-26): raised 13444 -> 13581 (+137): one sentence naming start_project_from_line for a site with no terrain at all.
+INSTRUCTIONS_LENGTH_CAP = 13581
 SAFETY_RULES_FIRST_CHARS = 2000
 
 

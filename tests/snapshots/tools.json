@@ -3878,6 +3878,52 @@
       "idempotentHint": false,
       "openWorldHint": false,
       "readOnlyHint": false,
+      "title": "Start a new project from a drawn line (plan first)"
+    },
+    "description": "Start a new project from ONE drawn line: Hydrata fetches the terrain, sets the project's CRS from the line and runs it.\n\nUse it when the person has no terrain: give a line, not a DEM. It never takes a project_id: it makes the empty project\nitself, in the WGS84 UTM zone of the line. Call it first with estimate_only=true: that returns the plan (the box, the\nterrain source, the area, the CRS, the time as a range and the catchment finding) and writes nothing. Tell the person, and\ncall again with estimate_only=false only after they say yes. A larger plan than an agent may start (over 2,500 km² or 2 hours,\nAGENT_CEILING) is refused in words and nothing is made: ask the person to draw a shorter line or start it in the app.\nIt never waits on the job: it returns at once with project_id, job_id, ui_url and the plan; follow it with\nget_terrain_extension (the job's `mode` is `start`). The terrain upload start stays the way for a person's own DEM.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "estimate_only": {
+          "default": false,
+          "description": "True: only the plan, nothing is created or fetched. False (default): make the project and start. Call with true first, tell the person the plan, and call with false only after they say yes.",
+          "type": "boolean"
+        },
+        "levels_datum": {
+          "description": "REQUIRED. The datum the PERSON'S levels (study, survey, tailwater) are on: `AHD`, `NAVD88`, `Ordnance Datum Newlyn`, or an EPSG vertical code such as `EPSG:5711`. Ask the user; never guess. Recorded on the project, NOT as the terrain's own datum. Unknown: pass `unknown` or `unresolved: <note>`, never a pick.",
+          "type": "string"
+        },
+        "line": {
+          "additionalProperties": true,
+          "description": "ONE delineation line: a GeoJSON LineString in WGS84 longitude/latitude, {\"type\": \"LineString\", \"coordinates\": [[lon, lat], [lon, lat], ...]}. It is the outlet the catchments are found for.",
+          "type": "object"
+        },
+        "name": {
+          "description": "Name of the new project",
+          "type": "string"
+        },
+        "source": {
+          "default": "auto",
+          "description": "A terrain source `key` from list_terrain_sources, or `auto` (default): the finest with enough cover",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "line",
+        "levels_datum"
+      ],
+      "type": "object"
+    },
+    "name": "start_project_from_line",
+    "title": "Start a new project from a drawn line (plan first)"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
       "title": "Start a simulation run (spends compute)"
     },
     "description": "Start a flood simulation run for a built scenario.\n\nWAIT FOR THE GO-AHEAD: this spends compute, so before you call it give the\nperson the ui_url and WAIT for their explicit go-ahead to start the run;\nreviewed inputs are not a go-ahead, and never start a run on your own say-so.\n\nNeeds a launch-level agent key (a run spends compute); a read or draft key\ngets 403 AGENT_LEVEL_INSUFFICIENT — the user creates a launch key on the\nsite's Agents page (/agents/).\n\nThe scenario must be in 'built' status. Returns 202 with the new run.\nThe run transitions through: built → queued → computing → processing → complete.\n\nAfter starting, tell the person how they will hear about the end (`say_to_user` says it:\nyou cannot watch the run after your reply; Hydrata emails them when it completes or\nfails). If the run is estimated at under about 10 minutes, keep following it with\nget_run_status(wait_seconds=110) and report the completion yourself in the same turn.\nPoll get_run_status to track progress. Returns 409\nif the scenario is not in the correct state. The returned run record has\nits presigned `s3_*_url` links elided (6-hour capabilities).\n\nINPUT REVIEW (Hydrata enforces it): while an input you wrote is not reviewed by\nthe user, the run is not started - `outcome` `unreviewed_inputs`,\n`error_code` UNREVIEWED_INPUTS, a `ui_url` to the scenario's review screen.\nA run built from inputs other than the ones reviewed now answers\n`outcome` `run_invalidated` (RUN_INVALIDATED): build_scenario with\nrebuild=true, then start it again.\n\nHOW THE RUN IS PAID: a started run's answer carries `quote` (what the\nuser is charged; `0.00` inside the daily free band), `quote_list_price` (the run's\nreal price, the same figure the map and billing show) and `paid_by` (`free_band` or\n`credit`), and `say_to_user` states them. Say that figure, never another: the only\nprice you can quote is `quote` / `quote_list_price` (built run) or `quote_estimate`\n(before a build, always called an estimate).\n\nSPEND CONSENT (Hydrata enforces it; you cannot): a run whose quote does not\nfit your agent key's monthly spend limit (default $0), or that Hydrata\ncannot price, is NOT started. The result is then a normal (non-error)\nanswer with `outcome` `consent_required`, `error_code` CONSENT_REQUIRED,\n`quoted_cost_usd` and `consent_url`: give the user the link and the price\n(`say_to_user`). Only they can approve, in their browser. Then do NOT call\nstart_simulation again for this run: poll get_run_status(run_id) — the run\nleaves `built` once they press the button. (With consent_timeout_seconds > 0\nthis call polls the run itself and answers `outcome` `consented`, with the\nrun, if they approve within that time.)",

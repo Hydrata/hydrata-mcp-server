@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- TASK-5227 (epic 5223 W2): new tool `start_project_from_line(name, line, levels_datum, source="auto", estimate_only=False)`: start a
+  new project from ONE drawn line, with no terrain to upload. `estimate_only=true` returns the plan (box, source, area, CRS from the
+  line, time) and writes nothing; otherwise it makes the empty project in the line's UTM zone, starts the job and returns
+  `project_id`, `job_id`, `ui_url` and the plan. `levels_datum` is required. A plan over the agent ceiling (2,500 km2 or 2 hours) is
+  refused as `AGENT_CEILING` and nothing is made. `get_terrain_extension` now reads a start job (`mode: start`) in its own words.
+
 ## 0.9.1
 
 - TASK-5158 (epic 5142, W5 fix round): the ARR coverage text and `fetch_design_data` now say the ARR Data Hub fetch brings the IFD

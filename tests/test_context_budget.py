@@ -35,6 +35,8 @@ CAP history:
   readiness tools (5107, W1), propose_inflow_link and get_hydrograph_series (5149), edge-flow and processing-state text
   (5152, 5154), readable element names (5148), write_input_layer stored extent (5104), the instructions' crossings and
   engineer-chooses sentences (+275), and "1 to 200 characters" on three reason arguments.
+- TASK-5227 (13-12-26): raised 186900 -> 189500 (+2600; measured 189477, +23 margin) for epic 5223: one new tool,
+  start_project_from_line (name, schema, description and annotations, +2440), and one instructions sentence (+137).
 """
 
 import json
@@ -43,7 +45,7 @@ import pytest
 
 from tests.helpers import reload_server
 
-CAP = 186900  # bytes: raised once 12-12-26 by TASK-5156 for epic 5142 (measured 186656; see CAP history above)
+CAP = 189500  # bytes: raised 13-12-26 by TASK-5227 for epic 5223 (measured 189477; see CAP history above)
 
 
 async def _connect_payload_bytes(server) -> int:

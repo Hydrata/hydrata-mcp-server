@@ -2573,6 +2573,10 @@ def _done_words(doc: dict) -> str:
     kept = len(fixes.get("carried") or [])
     left = fixes.get("not_carried") or []
     new_id = doc.get("result_terrain_id") or doc.get("new_terrain_id")
+    if doc.get("mode") == "start":
+        # a start from a line: there was no old terrain and nothing to carry over, so say only what was made
+        made = f" The terrain is terrain {new_id}." if new_id else ""
+        return _fit(lambda level: f"{_sentence(doc.get('summary'))}{made}")
 
     def build(level: int) -> str:
         parts = [_sentence(doc.get("summary"))]
@@ -2661,9 +2665,31 @@ async def get_terrain_extension(
             if isinstance(doc.get("carried"), dict)
             else None
         )
-        if isinstance(still, int) and still > 0:
+        if doc.get("mode") == "start":
+            count = ((doc.get("carried") or {}).get("catchments") or {}).get("count")
+            line = doc.get("delineation_id")
+            result["next_step"] = (
+                f"Read the catchments with get_delineation(project_id={project_id}, delineation_id={line}) "
+                f"({count} found), then give the person ui_url."
+                if line
+                else "Give the person ui_url: the terrain is ready and the line has run."
+            )
+        elif isinstance(still, int) and still > 0:
             result["next_step"] = (
                 f"Read the line's warnings with get_delineation and tell the person which ground is left out. {PARTIAL_WARNING}"
+            )
+    elif outcome == "failed" and doc.get("mode") == "start":
+        failure = doc.get("failure") if isinstance(doc.get("failure"), dict) else {}
+        say = _sentence(failure.get("sentence") or doc.get("summary")) or "The start from the line failed."
+        if failure.get("step") == "run":
+            result["next_step"] = (
+                "The terrain and the line are kept in the project, but the line did not run. Tell the person what failed and "
+                "give them ui_url to run the line in the map; do not start again on this project."
+            )
+        else:
+            result["next_step"] = (
+                "Nothing was kept: the fetch failed, so this project is empty again. Tell the person what failed. Start again "
+                "only if they ask: start_project_from_line makes a new project; this empty one can be left or deleted by the person."
             )
     elif outcome == "failed":
         failure = doc.get("failure") if isinstance(doc.get("failure"), dict) else {}
@@ -2735,6 +2761,236 @@ async def cancel_terrain_extension(
         say = "I couldn't cancel that extension, and nothing changed."
         result["next_step"] = "Read hydrata_reply and tell the person what Hydrata said, in plain words."
     await _hand_back(result, project_id, {"http_status": status}, _clamp(say), panel="inputs")
+    return json.dumps(result, indent=2)
+
+
+# ---------------------------------------------------------------------------
+# TASK-5227 (epic 5223 W2): start a project from a line. One delineation line in; Hydrata plans the box, the source, the CRS
+# (the WGS84 UTM zone of the LINE) and the time, then fetches terrain, imports it and runs the line. The tool plans first
+# (POST /start-from-line/estimate/ writes nothing), makes the empty project in the plan's CRS only when it will start, and
+# starts the job (POST /projects/<id>/start-from-line/). Polling and cancel are get_terrain_extension / cancel_terrain_extension.
+# ---------------------------------------------------------------------------
+START_FROM_LINE_ESTIMATE_PATH = "/start-from-line/estimate/"
+START_FROM_LINE_PATH = "/projects/{project_id}/start-from-line/"
+NO_PROJECT_WORDS = "no project was made"
+START_CEILING_NEXT_STEP = (
+    "Do not shorten the line yourself to get under the limit, and do not try again with another line: that changes the person's "
+    "study. Ask the person whether to draw a shorter line, or to start it in the app."
+)
+
+
+def _plan_next_step(plan: dict) -> str:
+    return (
+        "Tell the person the plan and ask whether to go ahead; call again with estimate_only=false only after they say yes."
+        if (plan.get("agent_ceiling") or {}).get("over") is not True
+        else START_CEILING_NEXT_STEP
+    )
+
+
+def _plan_words(plan: dict) -> str:
+    """The plan as words to say before anything is made: the server's own sentence, the catchment finding, what happens next."""
+
+    def build(level: int) -> str:
+        parts = [_sentence(plan.get("sentence"))]
+        finding = plan.get("finding")
+        if level == 0 and isinstance(finding, dict) and finding:
+            parts.append(_catchment_words(finding))
+        parts.append(f"Nothing was fetched yet and {NO_PROJECT_WORDS}. Shall I go ahead?")
+        return " ".join(p for p in parts if p)
+
+    return _clamp(_fit(build))
+
+
+def _start_refusal(code, sentence, plan: dict | None = None) -> tuple[str, str]:
+    """``(say_to_user, next_step)`` for a refusal of a start from a line, before or after the project was made."""
+    plan = plan or {}
+    if code == "AGENT_CEILING":
+        area = _num(plan.get("area_km2"))
+        limit = _num((plan.get("agent_ceiling") or {}).get("max_km2"))
+        size = (
+            f"At {area:,.0f} km\u00b2, this is more than the {limit:,.0f} km\u00b2 I am allowed to start myself."
+            if area is not None and limit is not None
+            else "This is bigger than I am allowed to start myself."
+        )
+        say = f"{size} Draw a shorter line, or start it in the app. Nothing was fetched and {NO_PROJECT_WORDS}."
+        return _clamp(say), START_CEILING_NEXT_STEP
+    reason = _sentence(sentence) or "That line could not be started."
+    return (
+        _clamp(f"{reason} Nothing was fetched and {NO_PROJECT_WORDS}."),
+        "Do not start it. Tell the person what Hydrata said, in plain words; a different line or source may help.",
+    )
+
+
+@_tool("start_project_from_line")
+async def start_project_from_line(
+    name: Annotated[str, "Name of the new project"],
+    line: Annotated[
+        dict,
+        "ONE delineation line: a GeoJSON LineString in WGS84 longitude/latitude, "
+        '{"type": "LineString", "coordinates": [[lon, lat], [lon, lat], ...]}. It is the outlet the catchments are found for.',
+    ],
+    levels_datum: Annotated[
+        str,
+        "REQUIRED. The datum the PERSON'S levels (study, survey, tailwater) are on: `AHD`, `NAVD88`, "
+        "`Ordnance Datum Newlyn`, or an EPSG vertical code such as `EPSG:5711`. Ask the user; "
+        "never guess. Recorded on the project, NOT as the terrain's own datum. Unknown: pass `unknown` or `unresolved: <note>`, never a pick.",
+    ],
+    source: Annotated[
+        str, "A terrain source `key` from list_terrain_sources, or `auto` (default): the finest with enough cover"
+    ] = "auto",
+    estimate_only: Annotated[
+        bool,
+        Field(
+            description="True: only the plan, nothing is created or fetched. False (default): make the project and start. "
+            "Call with true first, tell the person the plan, and call with false only after they say yes."
+        ),
+        WrapValidator(_start_as_given),
+    ] = False,
+) -> str:
+    """Start a new project from ONE drawn line: Hydrata fetches the terrain, sets the project's CRS from the line and runs it.
+
+    Use it when the person has no terrain: give a line, not a DEM. It never takes a project_id: it makes the empty project
+    itself, in the WGS84 UTM zone of the line. Call it first with estimate_only=true: that returns the plan (the box, the
+    terrain source, the area, the CRS, the time as a range and the catchment finding) and writes nothing. Tell the person, and
+    call again with estimate_only=false only after they say yes. A larger plan than an agent may start (over 2,500 km² or 2 hours,
+    AGENT_CEILING) is refused in words and nothing is made: ask the person to draw a shorter line or start it in the app.
+    It never waits on the job: it returns at once with project_id, job_id, ui_url and the plan; follow it with
+    get_terrain_extension (the job's `mode` is `start`). The terrain upload start stays the way for a person's own DEM.
+    """
+    if estimate_only is not True and estimate_only is not False:
+        # pydantic would read "yes", "false", 1 and "on" as booleans: a project and a fetch start on the JSON boolean only
+        return json.dumps(
+            {
+                "outcome": "not_started",
+                "say_to_user": "I haven't started anything: I need a clear yes from you before I make the project and fetch terrain.",
+                "next_step": "estimate_only must be the JSON boolean true (read the plan) or false (start it), not text or a number. "
+                "Tell the person the plan first; start only after they say yes.",
+            },
+            indent=2,
+        )
+    levels = (levels_datum or "").strip() if isinstance(levels_datum, str) else ""
+    if not levels:
+        raise ToolError(
+            "levels_datum is required: the datum the user's levels are on (for example AHD, NAVD88, "
+            "Ordnance Datum Newlyn or EPSG:5711). If the user has not said which datum their levels "
+            "are in, ask them, do not guess."
+        )
+    if not isinstance(line, dict):
+        raise ToolError('line must be a GeoJSON LineString: {"type": "LineString", "coordinates": [[lon, lat], ...]}.')
+    wanted = source or "auto"
+    body, status = await client.post(
+        START_FROM_LINE_ESTIMATE_PATH, json={"line": line, "source": wanted}, raise_for_status=False
+    )
+    if status >= 500:
+        raise ToolError(f"Hydrata API returned {status} for POST {START_FROM_LINE_ESTIMATE_PATH}: {str(body)[:300]}")
+    plan = body if isinstance(body, dict) else {"response": body}
+    if status >= 400:
+        reason = _data(str(plan.get("detail") or plan.get("error_code") or f"HTTP {status}"))
+        return json.dumps(
+            {
+                "outcome": "refused",
+                "http_status": status,
+                "error_code": plan.get("error_code"),
+                "hydrata_reply": plan,
+                "say_to_user": _clamp(
+                    f"I did not start anything: {reason} Nothing was fetched and {NO_PROJECT_WORDS}."
+                ),
+                "next_step": "Read hydrata_reply and tell the person what Hydrata said, in plain words.",
+            },
+            indent=2,
+        )
+    if not plan.get("allowed"):
+        refusal = plan.get("refusal") if isinstance(plan.get("refusal"), dict) else {}
+        say, step = _start_refusal(refusal.get("code"), refusal.get("sentence"), plan)
+        return json.dumps(
+            {
+                "outcome": "refused",
+                "http_status": 200,
+                "error_code": refusal.get("code"),
+                "plan": plan,
+                "refusal": refusal,
+                "say_to_user": say,
+                "next_step": step,
+            },
+            indent=2,
+        )
+    if estimate_only:
+        return json.dumps(
+            {
+                "outcome": "estimate",
+                "plan": plan,
+                "agent_may_start": (plan.get("agent_ceiling") or {}).get("over") is not True,
+                "say_to_user": _plan_words(plan),
+                "next_step": _plan_next_step(plan) + " estimate_only=false makes the project and starts the job.",
+            },
+            indent=2,
+        )
+
+    epsg = (plan.get("crs") or {}).get("epsg")
+    if not isinstance(epsg, str) or not epsg:
+        raise ToolError("Hydrata's plan named no CRS for the line, so no project was made. Tell the person.")
+    made, made_status = await client.post("/projects/", json={"name": name, "projection": epsg})
+    project = made if isinstance(made, dict) else {}
+    project_id = project.get("id")
+    if project_id is None:
+        raise ToolError(f"Hydrata made no project (HTTP {made_status}): {str(made)[:300]}")
+    path = START_FROM_LINE_PATH.format(project_id=project_id)
+    reply_body, status = await client.post(
+        path, json={"line": line, "source": wanted, "levels_datum": levels}, raise_for_status=False
+    )
+    if status >= 500:
+        raise ToolError(
+            f"Hydrata API returned {status} for POST {path}: {str(reply_body)[:300]}. "
+            f"The empty project {project_id} was made; tell the person."
+        )
+    reply = reply_body if isinstance(reply_body, dict) else {"response": reply_body}
+    if status in (200, 202):
+        job_id = _extension_id(reply)
+        time_words = (plan.get("time") or {}).get("words") or ""
+        say = (
+            f"Project {_data(name)} (id {project_id}) is made in {_data(str((plan.get('crs') or {}).get('label') or epsg))} and "
+            f"the terrain fetch for your line has started: {reply.get('step') or 'fetching'}. "
+            + (f"It may take {time_words.rstrip('.')} in all. " if time_words else "")
+            + "It can take a long time, so I will check back on it later."
+        )
+        result = {
+            "outcome": "started",
+            "http_status": status,
+            "project_id": project_id,
+            "job_id": job_id,
+            "plan": plan,
+            "extension": reply,
+            "next_step": f"Call get_terrain_extension(project_id={project_id}, extension_id={job_id}) until it is done; it "
+            "can take a long time, so do not wait in a loop. Give the person ui_url.",
+        }
+        await _hand_back(result, project_id, {**_extend_summary(reply), "project_id": project_id}, say, panel="inputs")
+        return json.dumps(result, indent=2)
+    code = reply.get("error_code")
+    sentence = reply.get("detail") or (reply.get("refusal") or {}).get("sentence")
+    if code == "AGENT_CEILING":
+        say, step = _start_refusal(code, sentence, {**plan, **{k: reply[k] for k in ("area_km2",) if k in reply}})
+    elif status == 403:
+        say, step = (
+            "I am not allowed to start that.",
+            "Ask the person to start it in the app from a line.",
+        )
+    else:
+        say, step = _start_refusal(code, sentence or "Hydrata could not start the project from that line.", plan)
+    say = _clamp(
+        say.replace(f" Nothing was fetched and {NO_PROJECT_WORDS}.", "")
+        + f" Nothing was fetched. The empty project {project_id} was made; it can be left or deleted by the person."
+    )
+    result = {
+        "outcome": "refused",
+        "http_status": status,
+        "error_code": code,
+        "project_id": project_id,
+        "hydrata_reply": reply,
+        "next_step": step,
+    }
+    await _hand_back(
+        result, project_id, {"http_status": status, "error_code": code, "project_id": project_id}, say, panel="inputs"
+    )
     return json.dumps(result, indent=2)
 
 
